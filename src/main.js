@@ -9,6 +9,7 @@ import {
   monthName, orderProgress, rupiah, statusForInvoice, supplierOrderReceivedQuantity, toNumber,
 } from './helpers.js';
 import { calculatorValues, pageTabs, renderPage, renderSignIn } from './views.js';
+import { filterOrders, productionOrderFields, supplierOrderFields } from './order-filters.js';
 import { downloadReportCsv, isDeprecatedReportCategory, reportCategoryOptions } from './reports.js';
 import { priceSpecs, pricelist } from './pricelist-data.js';
 import './style.css';
@@ -72,6 +73,9 @@ const state = {
   category: '',
   invoiceStatus: '',
   invoiceMonth: '',
+  customerOrderMonth: '',
+  productionMonth: '',
+  supplierOrderMonth: '',
   search: '',
   modal: null,
   pendingDelete: null,
@@ -700,7 +704,7 @@ async function exportData(kind, format = 'csv') {
       ['Total outstanding (Rp)', csvMoney(totalOutstanding)], ...Object.entries(statusCounts).map(([status, count]) => [`Invoice ${status.toLocaleLowerCase('id-ID')}`, csvQuantity(count)]),
     ], ['Customer', 'Tanggal invoice', 'Jatuh tempo', 'Tanggal pelunasan', 'No. invoice', 'No. PO', 'Nilai invoice (Rp)', 'Sudah dibayar (Rp)', 'Outstanding (Rp)', 'Status'], details, format);
   } else if (kind === 'production') {
-    const rows = state.data.customer_orders.filter((row) => row.order_date?.startsWith(state.month))
+    const rows = filterOrders(state.data.customer_orders, state.productionMonth, state.search, productionOrderFields)
       .sort((a, b) => (a.customer || '').localeCompare(b.customer || '', 'id-ID', { sensitivity: 'base' }) || (a.order_date || '').localeCompare(b.order_date || '') || (a.po_number || '').localeCompare(b.po_number || '', 'id-ID'));
     const totals = rows.reduce((sum, row) => {
       const values = customerOrderFinancials(row);
@@ -728,7 +732,7 @@ async function exportData(kind, format = 'csv') {
         row.size_sheet || '—', row.floot || '—', row.score || '—', row.height || '—', row.score_secondary || '—', orderProgress(row)[1],
       ];
     });
-    await downloadReport(`spm-produksi-${state.month}.csv`, 'Performa produksi dan pesanan customer', period, [
+    await downloadReport(`spm-produksi-${state.productionMonth || 'semua-periode'}.csv`, 'Performa produksi dan pesanan customer', monthName(state.productionMonth), [
       ['Jumlah baris pesanan', csvQuantity(rows.length)], ['Jumlah PO unik', csvQuantity(new Set(rows.map((row) => row.po_number).filter(Boolean)).size)],
       ['Total qty dipesan', csvQuantity(totals.ordered)], ['Total qty diproduksi', csvQuantity(totals.produced)],
       ['Total qty terkirim', csvQuantity(totals.delivered)], ['Total kekurangan kirim', csvQuantity(totals.shortage)],
@@ -738,7 +742,7 @@ async function exportData(kind, format = 'csv') {
       ['Pesanan lewat janji', csvQuantity(rows.filter((row) => orderProgress(row)[0] === 'late').length)],
     ], ['Tanggal PO', 'Janji kirim', 'No. PO', 'Customer', 'SPM/SKG', 'Item', 'Size', 'QTY PO', 'Qty diproduksi', 'Delivery', 'Close/Kurang kirim', 'Price (Rp)', 'Total harga (Rp)', 'PPN PO (Rp)', 'Total price PO (Rp)', 'Jumlah jual (Rp)', 'PPN jual (Rp)', 'Jumlah jual+PPN (Rp)', 'Kurang jual (Rp)', 'Size Sheet', 'Floot', 'Scoor', 'Tinggi', 'Scoor 2', 'Status pesanan'], details, format);
   } else if (kind === 'supplier-po') {
-    const orders = state.data.supplier_purchase_orders.filter((order) => order.order_date?.startsWith(state.month))
+    const orders = filterOrders(state.data.supplier_purchase_orders, state.supplierOrderMonth, state.search, supplierOrderFields)
       .sort((a, b) => (a.order_date || '').localeCompare(b.order_date || '') || (a.po_number || '').localeCompare(b.po_number || '', 'id-ID'));
     const items = orders.flatMap((order) => (order.items || []).map((item) => {
       const ordered = Number(item.qtyOrder) || 0; const received = supplierOrderReceivedQuantity(item); const price = Number(item.harga) || 0;
@@ -754,7 +758,7 @@ async function exportData(kind, format = 'csv') {
       item.qlty || '—', item.sizeSheet || '—', csvQuantity(ordered), csvQuantity(received), csvQuantity(remaining), csvMoney(price),
       csvMoney(receivedValue), csvMoney(receivedTax), csvMoney(receivedTotal),
     ]);
-    await downloadReport(`spm-po-supplier-${state.month}.csv`, 'Rekap penerimaan bahan PO supplier', period, [
+    await downloadReport(`spm-po-supplier-${state.supplierOrderMonth || 'semua-periode'}.csv`, 'Rekap penerimaan bahan PO supplier', monthName(state.supplierOrderMonth), [
       ['Jumlah PO', csvQuantity(new Set(orders.map((order) => order.po_number).filter(Boolean)).size)],
       ['Jumlah supplier', csvQuantity(new Set(orders.map((order) => String(order.supplier || '').trim().toLocaleLowerCase('id-ID')).filter(Boolean)).size)],
       ['Jumlah baris item', csvQuantity(items.length)], ['Total qty order dari supplier', csvQuantity(totals.ordered)],
@@ -802,7 +806,8 @@ async function exportData(kind, format = 'csv') {
       ['Supplier dengan hutang aktif saat ekspor', csvQuantity(currentBalances.filter((value) => value > 0).length)],
     ], ['Tanggal', 'Supplier', 'Jenis transaksi', 'Tagihan (Rp)', 'Pembayaran (Rp)', 'Sisa supplier setelah transaksi (Rp)', 'Tagihan yang dibayar', 'Keterangan'], details, format);
   } else if (kind === 'events') {
-    const rows = state.data.production_events.filter((row) => row.event_date?.startsWith(state.month))
+    const orderIds = new Set(filterOrders(state.data.customer_orders, state.productionMonth, state.search, productionOrderFields).map((row) => row.id));
+    const rows = state.data.production_events.filter((row) => orderIds.has(row.customer_order_id))
       .sort((a, b) => (a.event_date || '').localeCompare(b.event_date || '') || String(a.id || '').localeCompare(String(b.id || '')));
     const causeLabel = (value) => CAUSES.find(([key]) => key === value)?.[1] || value || '—';
     const linked = rows.map((row) => ({ row, order: state.data.customer_orders.find((item) => item.id === row.customer_order_id) }));
@@ -811,7 +816,7 @@ async function exportData(kind, format = 'csv') {
       csvDate(row.event_date), order?.customer || 'PO dihapus/tidak ditemukan', order?.po_number || '—', order?.item || '—',
       causeLabel(row.cause_category), row.cause_detail || '—', csvQuantity(row.affected_qty), row.status === 'open' ? 'Terbuka' : 'Selesai',
     ]);
-    await downloadReport(`spm-kendala-produksi-${state.month}.csv`, 'Kendala dan penyebab produksi', period, [
+    await downloadReport(`spm-kendala-produksi-${state.productionMonth || 'semua-periode'}.csv`, 'Kendala dan penyebab produksi', monthName(state.productionMonth), [
       ['Jumlah catatan kendala', csvQuantity(rows.length)], ['Kendala masih terbuka', csvQuantity(rows.filter((row) => row.status === 'open').length)],
       ['Kendala selesai', csvQuantity(rows.filter((row) => row.status === 'resolved').length)], ['Total unit terdampak', csvQuantity(affected)],
     ], ['Tanggal', 'Customer', 'No. PO', 'Barang', 'Kategori penyebab', 'Catatan', 'Unit terdampak', 'Status'], details);
@@ -1395,6 +1400,7 @@ async function handleChange(event) {
   }
   if (target.matches('[data-filter="cashCategory"]')) { state.category = target.value; render(); return; }
   if (target.matches('[data-filter="invoiceStatus"]')) { state.invoiceStatus = target.value; render(); return; }
+  if (['customerOrderMonth', 'productionMonth', 'supplierOrderMonth'].includes(target.dataset.filter)) { state[target.dataset.filter] = target.value; render(); return; }
   if (target.matches('[data-filter="invoiceMonth"]')) { state.invoiceMonth = target.value; render(); return; }
   if (target.matches('[data-import-file]')) { await readImportFile(target.files?.[0]); return; }
   if (target.matches('[data-import-sheet]')) { await readImportFile(state.importFile, target.value); return; }

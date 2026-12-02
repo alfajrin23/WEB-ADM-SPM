@@ -4,6 +4,7 @@ import {
 } from './helpers.js';
 import { priceSpecs, pricelist } from './pricelist-data.js';
 import { renderReport } from './reports.js';
+import { filterOrders, customerOrderFields, productionOrderFields, supplierOrderFields } from './order-filters.js';
 
 const money = (value) => rupiah(value);
 const CALCULATOR_PRE_TAX_DIVISOR = 1.1;
@@ -17,6 +18,11 @@ const emptyState = (title, text, action = '', label = '', glyph = 'package') => 
   <div class="empty-state"><div class="empty-icon">${icon(glyph, 26)}</div><h3>${esc(title)}</h3><p>${esc(text)}</p>
     ${action ? actionButton(label, action) : ''}</div>`;
 const periodFilter = (month) => `<label class="month-control"><span>Periode</span><input aria-label="Pilih periode" data-filter="month" type="month" value="${esc(month)}"></label>`;
+const orderMonthFilter = (orders, month, filter, label) => {
+  const months = [...new Set(orders.map((row) => String(row.order_date || '').slice(0, 7)).filter((value) => /^\d{4}-(0[1-9]|1[0-2])$/.test(value)))].sort((a, b) => b.localeCompare(a));
+  if (month && !months.includes(month)) months.push(month);
+  return `<select class="select-compact" aria-label="${esc(label)}" data-filter="${filter}"><option value="">Semua bulan</option>${months.map((value) => `<option value="${esc(value)}" ${month === value ? 'selected' : ''}>${esc(monthName(value))}</option>`).join('')}</select>`;
+};
 const card = (label, value, glyph, tone, caption = '') => `
   <article class="metric-card tone-${tone}"><div class="metric-top"><span>${esc(label)}</span><span class="metric-icon">${icon(glyph, 18)}</span></div>
   <strong>${value}</strong>${caption ? `<small>${caption}</small>` : ''}</article>`;
@@ -490,9 +496,7 @@ function invoices(data, state) {
 }
 
 function customerOrders(data, state) {
-  const search = String(state.search || '').toLocaleLowerCase('id-ID');
-  const orders = data.customer_orders
-    .filter((row) => !search || `${row.po_number} ${row.customer} ${row.spm_skg} ${row.item} ${row.size}`.toLocaleLowerCase('id-ID').includes(search))
+  const orders = filterOrders(data.customer_orders, state.customerOrderMonth, state.search, customerOrderFields)
     .sort((a, b) => (b.order_date || '').localeCompare(a.order_date || ''));
   const totalPrice = orders.reduce((sum, row) => sum + customerOrderFinancials(row).totalPrice, 0);
   const totalAmount = orders.reduce((sum, row) => sum + customerOrderFinancials(row).amount, 0);
@@ -506,13 +510,13 @@ function customerOrders(data, state) {
   }).join('');
   return `${pageHead('PESANAN CUSTOMER', 'PO Customer', 'Seluruh data PO customer. Total harga dan total price dihitung otomatis; realisasi kirim dan produksi dicatat terpisah.', `${actionButton('Performa produksi', 'navigate', 'data-tab="produksi"', 'factory', 'secondary')}${actionButton('Tambah PO', 'new-customer-order', '', 'plus')}`)}
     <div class="summary-grid">${statStrip('Nilai total PO', money(totalPrice), `${integer(poCount)} nomor PO`)}${statStrip('Total harga sebelum PPN', money(totalAmount))}${statStrip('Baris item PO', integer(orders.length))}${statStrip('Customer', integer(customerCount))}</div>
-    <section class="panel"><div class="toolbar"><label class="search-field">${icon('search', 17)}<input aria-label="Cari PO customer" data-filter="search" value="${esc(state.search)}" placeholder="Cari nomor PO, customer, atau item"></label></div>
+    <section class="panel"><div class="toolbar"><label class="search-field">${icon('search', 17)}<input aria-label="Cari PO customer" data-filter="search" value="${esc(state.search)}" placeholder="Cari nomor PO, customer, atau item"></label>${orderMonthFilter(data.customer_orders, state.customerOrderMonth, 'customerOrderMonth', 'Filter bulan PO customer')}</div>
       ${orders.length ? tableWrap(`<table class="customer-order-table"><thead><tr><th>TGL</th><th>NO PO</th><th>CUSTOMER</th><th>SPM/SKG</th><th class="numeric">QTY PO</th><th class="numeric">CLOSE/KURANG KIRIM</th><th class="numeric">PRICE</th><th class="numeric">TOTAL HARGA</th><th class="numeric">PPN</th><th class="numeric">TOTAL PRICE</th><th>SIZE</th><th>ITEM</th><th class="actions-heading">Aksi</th></tr></thead><tbody>${lines}</tbody></table>`) : emptyState('Belum ada PO customer', 'Tambahkan PO customer baru atau impor data PO customer.', 'new-customer-order', 'Tambah PO', 'package')}
     </section>`;
 }
 
 function production(data, state) {
-  const orders = data.customer_orders.filter((row) => !state.search || `${row.po_number} ${row.customer} ${row.item}`.toLowerCase().includes(state.search.toLowerCase())).sort((a, b) => (b.order_date || '').localeCompare(a.order_date || ''));
+  const orders = filterOrders(data.customer_orders, state.productionMonth, state.search, productionOrderFields).sort((a, b) => (b.order_date || '').localeCompare(a.order_date || ''));
   const currentIds = new Set(orders.map((row) => row.id));
   const events = data.production_events.filter((row) => currentIds.has(row.customer_order_id)).sort((a, b) => (b.event_date || '').localeCompare(a.event_date || ''));
   const ordered = orders.reduce((sum, row) => sum + Number(row.qty_order || 0), 0);
@@ -532,7 +536,7 @@ function production(data, state) {
   }).join('');
   return `${pageHead('OPERASIONAL', 'Performa produksi', 'Bandingkan pesanan, jumlah diproduksi, dan jumlah terkirim. Catat penyebab dengan bukti pada PO yang tertahan.', actionButton('Catat PO customer', 'new-production', '', 'plus'))}
     <div class="summary-grid">${statStrip('Jumlah pesanan', integer(ordered), `${orders.length} baris PO`)}${statStrip('Sudah terkirim', integer(delivered), ordered ? `${(delivered / ordered * 100).toFixed(1).replace('.', ',')}% dari pesanan` : 'Belum ada jumlah pesanan')}${statStrip('Kesenjangan kirim', integer(Math.max(ordered - delivered, 0)))}${statStrip('Lewat tanggal janji', integer(overdue))}</div>
-    <section class="panel"><div class="panel-heading"><div><p class="eyebrow">ALUR CUSTOMER</p><h2>Pesanan & realisasi</h2><p>Semua data pesanan ditampilkan. Selisih kirim = Delivery − QTY PO. Nilai jual = Delivery × PRICE; PPN realisasi mengikuti rumus 11% pada workbook.</p></div><div class="heading-actions">${actionButton('Export Excel', 'export', 'data-kind="production" data-format="xlsx"', 'download')}${actionButton('Export CSV', 'export', 'data-kind="production" data-format="csv"', 'download', 'secondary')}</div></div><div class="toolbar"><label class="search-field">${icon('search', 17)}<input aria-label="Cari PO customer" data-filter="search" value="${esc(state.search)}" placeholder="Cari PO, customer, atau barang"></label></div>
+    <section class="panel"><div class="panel-heading"><div><p class="eyebrow">ALUR CUSTOMER</p><h2>Pesanan & realisasi</h2><p>Data berdasarkan tanggal PO dan filter yang dipilih. Selisih kirim = Delivery − QTY PO. Nilai jual = Delivery × PRICE; PPN realisasi mengikuti rumus 11% pada workbook.</p></div><div class="heading-actions">${actionButton('Export Excel', 'export', 'data-kind="production" data-format="xlsx"', 'download')}${actionButton('Export CSV', 'export', 'data-kind="production" data-format="csv"', 'download', 'secondary')}</div></div><div class="toolbar"><label class="search-field">${icon('search', 17)}<input aria-label="Cari PO customer" data-filter="search" value="${esc(state.search)}" placeholder="Cari PO, customer, atau barang"></label>${orderMonthFilter(data.customer_orders, state.productionMonth, 'productionMonth', 'Filter bulan produksi')}</div>
       ${orders.length ? tableWrap(`<table class="production-performance-table"><thead><tr><th>Tanggal PO</th><th>Janji kirim</th><th>No. PO</th><th>Customer</th><th>SPM/SKG</th><th>Item / Size</th><th>QTY PO</th><th>Diproduksi</th><th>Delivery</th><th>Close/Kurang kirim</th><th>Jumlah jual</th><th>PPN jual</th><th>Jumlah jual+PPN</th><th>Kurang jual</th><th>Size Sheet</th><th>Floot</th><th>Scoor</th><th>Tinggi</th><th>Scoor 2</th><th>Progres</th><th>Status / kendala</th><th class="actions-heading">Aksi</th></tr></thead><tbody>${lines}</tbody></table>`) : emptyState('Belum ada PO customer', 'Tambahkan PO customer terlebih dahulu.', 'new-customer-order', 'Tambah PO customer', 'factory')}
     </section>
     <section class="panel"><div class="panel-heading"><div><p class="eyebrow">CATATAN PENYEBAB</p><h2>Kendala terbuka</h2><p>Rekap ini menunjukkan sebab yang dicatat, bukan sebab yang disimpulkan dari selisih.</p></div><div class="heading-actions">${actionButton('Export CSV', 'export', 'data-kind="events"', 'download', 'secondary')}${actionButton('Catat kendala', 'new-event', '', 'plus', 'secondary')}</div></div>
@@ -581,7 +585,7 @@ function supplierReceivedCard(group, state) {
 }
 
 function supplierOrders(data, state) {
-  const orders = data.supplier_purchase_orders.filter((row) => !state.search || `${row.po_number} ${row.supplier} ${row.customer}`.toLowerCase().includes(state.search.toLowerCase())).sort((a, b) => (b.order_date || '').localeCompare(a.order_date || ''));
+  const orders = filterOrders(data.supplier_purchase_orders, state.supplierOrderMonth, state.search, supplierOrderFields).sort((a, b) => (b.order_date || '').localeCompare(a.order_date || ''));
   const items = orders.flatMap((order) => (order.items || []).map((item, index) => ({ order, item, index, values: purchaseOrderValues(item) })));
   const totals = items.reduce((sum, row) => {
     for (const key of ['ordered', 'received', 'remaining', 'receivedValue', 'receivedTax', 'receivedTotal']) sum[key] += row.values[key];
@@ -595,7 +599,7 @@ function supplierOrders(data, state) {
   const receivedGroups = supplierReceivedGroups(items);
   return `${pageHead('OPERASIONAL', 'PO supplier', 'Pantau jumlah bahan yang sudah diterima dari pemasok dan sisa yang belum diterima.', actionButton('Buat PO supplier', 'new-po', '', 'plus'))}
     <div class="summary-grid">${statStrip('Item PO', integer(items.length))}${statStrip('Qty order dari supplier', integer(totals.ordered))}${statStrip('Qty diterima', integer(totals.received))}${statStrip('Sisa belum diterima', integer(totals.remaining))}${statStrip('Nilai diterima + PPN', money(totals.receivedTotal))}</div>
-    <section class="panel stock-summary-section"><div class="panel-heading"><div><p class="eyebrow">REKAP PENERIMAAN</p><h2>Bahan diterima per customer</h2><p>Qty diterima adalah jumlah yang sudah masuk dari pemasok. Sisa belum diterima = Qty order dari supplier − Qty diterima.</p></div><div class="heading-actions">${actionButton('Export Excel', 'export', 'data-kind="supplier-po" data-format="xlsx"', 'download')}${actionButton('Export CSV', 'export', 'data-kind="supplier-po" data-format="csv"', 'download', 'secondary')}</div></div><div class="toolbar"><label class="search-field">${icon('search', 17)}<input aria-label="Cari PO supplier" data-filter="search" value="${esc(state.search)}" placeholder="Cari nomor PO, pemasok, atau customer"></label></div>${receivedGroups.length ? `<div class="stock-customer-grid">${receivedGroups.map((group) => supplierReceivedCard(group, state)).join('')}</div>` : emptyState('Belum ada bahan diterima', items.length ? 'Belum ada jumlah penerimaan yang dicatat dari pemasok.' : 'Buat PO supplier untuk mulai mencatat pemasok, customer, dan jumlah bahan.', items.length ? '' : 'new-po', items.length ? '' : 'Buat PO supplier', 'package')}</section>
+    <section class="panel stock-summary-section"><div class="panel-heading"><div><p class="eyebrow">REKAP PENERIMAAN</p><h2>Bahan diterima per customer</h2><p>Qty diterima adalah jumlah yang sudah masuk dari pemasok. Sisa belum diterima = Qty order dari supplier − Qty diterima.</p></div><div class="heading-actions">${actionButton('Export Excel', 'export', 'data-kind="supplier-po" data-format="xlsx"', 'download')}${actionButton('Export CSV', 'export', 'data-kind="supplier-po" data-format="csv"', 'download', 'secondary')}</div></div><div class="toolbar"><label class="search-field">${icon('search', 17)}<input aria-label="Cari PO supplier" data-filter="search" value="${esc(state.search)}" placeholder="Cari nomor PO, pemasok, atau customer"></label>${orderMonthFilter(data.supplier_purchase_orders, state.supplierOrderMonth, 'supplierOrderMonth', 'Filter bulan PO supplier')}</div>${receivedGroups.length ? `<div class="stock-customer-grid">${receivedGroups.map((group) => supplierReceivedCard(group, state)).join('')}</div>` : emptyState('Belum ada bahan diterima', items.length ? 'Belum ada jumlah penerimaan yang dicatat dari pemasok.' : 'Buat PO supplier untuk mulai mencatat pemasok, customer, dan jumlah bahan.', items.length ? '' : 'new-po', items.length ? '' : 'Buat PO supplier', 'package')}</section>
     <section class="panel supplier-po-detail-panel"><div class="panel-heading"><div><p class="eyebrow">PESANAN BAHAN</p><h2>Daftar PO supplier</h2><p>Rincian qty order, qty diterima, dan sisa penerimaan dari pemasok.</p></div></div>${items.length ? `<details class="supplier-po-details" open><summary>Lihat tabel seluruh item PO (${integer(items.length)})</summary>${tableWrap(`<table class="wide-table"><thead><tr><th>Tanggal / No. PO</th><th>Pemasok</th><th>Customer</th><th>Item</th><th>Qty order dari supplier</th><th>Qty diterima oleh kita</th><th>Sisa belum diterima</th><th>Harga/unit</th><th>Nilai diterima</th><th>PPN diterima</th><th>Total diterima + PPN</th><th>Aksi</th></tr></thead><tbody>${lines}<tr class="total-row"><td colspan="4">Total seluruh PO</td><td class="numeric">${integer(totals.ordered)}</td><td class="numeric">${integer(totals.received)}</td><td class="numeric">${integer(totals.remaining)}</td><td></td><td class="numeric">${money(totals.receivedValue)}</td><td class="numeric">${money(totals.receivedTax)}</td><td class="numeric">${money(totals.receivedTotal)}</td><td></td></tr></tbody></table>`)}</details>` : emptyState('Belum ada PO supplier', 'Buat PO bahan untuk mulai mencatat pemasok, customer, dan jumlah bahan.', 'new-po', 'Buat PO supplier', 'package')}</section>`;
 }
 
