@@ -4,7 +4,7 @@ import {
 } from './helpers.js';
 import { priceSpecs, pricelist } from './pricelist-data.js';
 import { renderReport } from './reports.js';
-import { filterOrders, customerOrderFields, productionOrderFields, supplierOrderFields } from './order-filters.js';
+import { filterOrders, customerOrderFields, productionOrderFields, supplierOrderFields, groupOrdersByCustomer } from './order-filters.js';
 
 const money = (value) => rupiah(value);
 const CALCULATOR_PRE_TAX_DIVISOR = 1.1;
@@ -511,17 +511,25 @@ function invoices(data, state) {
 }
 
 function customerOrders(data, state) {
-  const orders = filterOrders(data.customer_orders, state.customerOrderMonth, state.search, customerOrderFields)
-    .sort((a, b) => (b.order_date || '').localeCompare(a.order_date || ''));
+  const orders = filterOrders(data.customer_orders, state.customerOrderMonth, state.search, customerOrderFields);
   const totalPrice = orders.reduce((sum, row) => sum + customerOrderFinancials(row).totalPrice, 0);
   const totalAmount = orders.reduce((sum, row) => sum + customerOrderFinancials(row).amount, 0);
   const poCount = new Set(orders.map((row) => String(row.po_number || '').trim()).filter(Boolean)).size;
-  const customerCount = new Set(orders.map((row) => String(row.customer || '').trim()).filter(Boolean)).size;
-  const lines = orders.map((row) => {
-    const values = customerOrderFinancials(row);
-    const deltaLabel = values.qtyDelta === 0 ? 'Sesuai' : values.qtyDelta < 0 ? 'Kurang kirim' : 'Lebih kirim';
-    const deltaTone = values.qtyDelta === 0 ? 'paid' : values.qtyDelta < 0 ? 'late' : 'partial';
-    return `<tr data-row-id="${row.id}"><td>${formatDate(row.order_date)}</td><td class="mono">${esc(row.po_number || '—')}</td><td>${esc(row.customer || '—')}</td><td><span class="tag">${esc(row.spm_skg || '—')}</span></td><td class="numeric">${integer(values.qtyOrder)}</td><td class="numeric"><span class="status status-${deltaTone}">${integer(values.qtyDelta)}</span><small class="table-sub">${deltaLabel}</small></td><td class="numeric">${money(values.unitPrice)}</td><td class="numeric">${money(values.amount)}</td><td class="numeric">${money(values.tax)}</td><td class="numeric">${money(values.totalPrice)}</td><td>${esc(row.size || '—')}</td><td>${esc(row.item || '—')}</td><td class="row-actions">${smallButton('Edit PO customer', 'edit', `data-table="customer_orders" data-id="${row.id}"`)}${smallButton('Hapus PO customer', 'delete', `data-table="customer_orders" data-id="${row.id}"`, 'trash', 'danger-icon')}</td></tr>`;
+  const customerGroups = groupOrdersByCustomer(orders);
+  const customerCount = customerGroups.filter((group) => group.rows.some((row) => String(row.customer || '').trim())).length;
+  const lines = customerGroups.map((group) => {
+    const totals = group.rows.reduce((sum, row) => {
+      const values = customerOrderFinancials(row);
+      for (const key of ['qtyOrder', 'qtyDelta', 'amount', 'tax', 'totalPrice']) sum[key] += values[key];
+      return sum;
+    }, { qtyOrder: 0, qtyDelta: 0, amount: 0, tax: 0, totalPrice: 0 });
+    const rows = group.rows.map((row) => {
+      const values = customerOrderFinancials(row);
+      const deltaLabel = values.qtyDelta === 0 ? 'Sesuai' : values.qtyDelta < 0 ? 'Kurang kirim' : 'Lebih kirim';
+      const deltaTone = values.qtyDelta === 0 ? 'paid' : values.qtyDelta < 0 ? 'late' : 'partial';
+      return `<tr data-row-id="${row.id}"><td>${formatDate(row.order_date)}</td><td class="mono">${esc(row.po_number || '—')}</td><td>${esc(row.customer || '—')}</td><td><span class="tag">${esc(row.spm_skg || '—')}</span></td><td class="numeric">${integer(values.qtyOrder)}</td><td class="numeric"><span class="status status-${deltaTone}">${integer(values.qtyDelta)}</span><small class="table-sub">${deltaLabel}</small></td><td class="numeric">${money(values.unitPrice)}</td><td class="numeric">${money(values.amount)}</td><td class="numeric">${money(values.tax)}</td><td class="numeric">${money(values.totalPrice)}</td><td>${esc(row.size || '—')}</td><td>${esc(row.item || '—')}</td><td class="row-actions">${smallButton('Edit PO customer', 'edit', `data-table="customer_orders" data-id="${row.id}"`)}${smallButton('Hapus PO customer', 'delete', `data-table="customer_orders" data-id="${row.id}"`, 'trash', 'danger-icon')}</td></tr>`;
+    }).join('');
+    return `<tr class="invoice-customer-heading"><td colspan="13">${esc(group.name)}</td></tr>${rows}<tr class="invoice-customer-total invoice-customer-grand-total"><td colspan="4">Total PO customer</td><td class="numeric">${integer(totals.qtyOrder)}</td><td class="numeric">${integer(totals.qtyDelta)}</td><td></td><td class="numeric">${money(totals.amount)}</td><td class="numeric">${money(totals.tax)}</td><td class="numeric">${money(totals.totalPrice)}</td><td colspan="3"></td></tr>`;
   }).join('');
   return `${pageHead('PESANAN CUSTOMER', 'PO Customer', 'Seluruh data PO customer. Total harga dan total price dihitung otomatis; realisasi kirim dan produksi dicatat terpisah.', `${actionButton('Performa produksi', 'navigate', 'data-tab="produksi"', 'factory', 'secondary')}${actionButton('Tambah PO', 'new-customer-order', '', 'plus')}`)}
     <div class="summary-grid">${statStrip('Nilai total PO', money(totalPrice), `${integer(poCount)} nomor PO`)}${statStrip('Total harga sebelum PPN', money(totalAmount))}${statStrip('Baris item PO', integer(orders.length))}${statStrip('Customer', integer(customerCount))}</div>
@@ -600,16 +608,23 @@ function supplierReceivedCard(group, state) {
 }
 
 function supplierOrders(data, state) {
-  const orders = filterOrders(data.supplier_purchase_orders, state.supplierOrderMonth, state.search, supplierOrderFields).sort((a, b) => (b.order_date || '').localeCompare(a.order_date || ''));
+  const orders = filterOrders(data.supplier_purchase_orders, state.supplierOrderMonth, state.search, supplierOrderFields);
   const items = orders.flatMap((order) => (order.items || []).map((item, index) => ({ order, item, index, values: purchaseOrderValues(item) })));
   const totals = items.reduce((sum, row) => {
     for (const key of ['ordered', 'received', 'remaining', 'receivedValue', 'receivedTax', 'receivedTotal']) sum[key] += row.values[key];
     return sum;
   }, { ordered: 0, received: 0, remaining: 0, receivedValue: 0, receivedTax: 0, receivedTotal: 0 });
-  const lines = items.map(({ order, item, index, values }) => {
-    const ratio = values.ordered ? Math.min(100, values.received / values.ordered * 100) : 0;
-    const rowTone = values.received === 0 ? 'po-unstarted' : values.remaining > 0 ? 'po-partial' : 'po-complete';
-    return `<tr class="${rowTone}" data-row-id="${order.id}"><td>${formatDate(order.order_date)}<small class="table-sub">${esc(order.po_number)}</small></td><td>${esc(order.supplier)}</td><td>${esc(order.customer || '—')}</td><td>${esc(item.item || 'SHEET')}<small class="table-sub">${esc(item.qlty || '')} · ${esc(item.sizeSheet || '')}</small></td><td class="numeric">${integer(values.ordered)}</td><td><button type="button" class="inline-number" data-act="edit-received" data-id="${order.id}" data-index="${index}">${integer(values.received)} ${icon('edit', 12)}</button><div class="table-progress"><i style="width:${ratio}%"></i></div><small>${ratio.toFixed(0)}% diterima</small></td><td class="numeric">${integer(values.remaining)}</td><td class="numeric">${money(values.price)}</td><td class="numeric">${money(values.receivedValue)}</td><td class="numeric">${money(values.receivedTax)}</td><td class="numeric">${money(values.receivedTotal)}</td><td class="row-actions">${smallButton('Edit PO supplier', 'edit', `data-table="supplier_purchase_orders" data-id="${order.id}"`)}${smallButton('Hapus PO supplier', 'delete', `data-table="supplier_purchase_orders" data-id="${order.id}"`, 'trash', 'danger-icon')}</td></tr>`;
+  const lines = groupOrdersByCustomer(items, (row) => row.order).map((group) => {
+    const groupTotals = group.rows.reduce((sum, row) => {
+      for (const key of ['ordered', 'received', 'remaining', 'receivedValue', 'receivedTax', 'receivedTotal']) sum[key] += row.values[key];
+      return sum;
+    }, { ordered: 0, received: 0, remaining: 0, receivedValue: 0, receivedTax: 0, receivedTotal: 0 });
+    const rows = group.rows.map(({ order, item, index, values }) => {
+      const ratio = values.ordered ? Math.min(100, values.received / values.ordered * 100) : 0;
+      const rowTone = values.received === 0 ? 'po-unstarted' : values.remaining > 0 ? 'po-partial' : 'po-complete';
+      return `<tr class="${rowTone}" data-row-id="${order.id}"><td>${formatDate(order.order_date)}<small class="table-sub">${esc(order.po_number)}</small></td><td>${esc(order.supplier)}</td><td>${esc(order.customer || '—')}</td><td>${esc(item.item || 'SHEET')}<small class="table-sub">${esc(item.qlty || '')} · ${esc(item.sizeSheet || '')}</small></td><td class="numeric">${integer(values.ordered)}</td><td><button type="button" class="inline-number" data-act="edit-received" data-id="${order.id}" data-index="${index}">${integer(values.received)} ${icon('edit', 12)}</button><div class="table-progress"><i style="width:${ratio}%"></i></div><small>${ratio.toFixed(0)}% diterima</small></td><td class="numeric">${integer(values.remaining)}</td><td class="numeric">${money(values.price)}</td><td class="numeric">${money(values.receivedValue)}</td><td class="numeric">${money(values.receivedTax)}</td><td class="numeric">${money(values.receivedTotal)}</td><td class="row-actions">${smallButton('Edit PO supplier', 'edit', `data-table="supplier_purchase_orders" data-id="${order.id}"`)}${smallButton('Hapus PO supplier', 'delete', `data-table="supplier_purchase_orders" data-id="${order.id}"`, 'trash', 'danger-icon')}</td></tr>`;
+    }).join('');
+    return `<tr class="invoice-customer-heading"><td colspan="12">${esc(group.name)}</td></tr>${rows}<tr class="invoice-customer-total invoice-customer-grand-total"><td colspan="4">Total PO supplier</td><td class="numeric">${integer(groupTotals.ordered)}</td><td class="numeric">${integer(groupTotals.received)}</td><td class="numeric">${integer(groupTotals.remaining)}</td><td></td><td class="numeric">${money(groupTotals.receivedValue)}</td><td class="numeric">${money(groupTotals.receivedTax)}</td><td class="numeric">${money(groupTotals.receivedTotal)}</td><td></td></tr>`;
   }).join('');
   const receivedGroups = supplierReceivedGroups(items);
   return `${pageHead('OPERASIONAL', 'PO supplier', 'Pantau jumlah bahan yang sudah diterima dari pemasok dan sisa yang belum diterima.', actionButton('Buat PO supplier', 'new-po', '', 'plus'))}

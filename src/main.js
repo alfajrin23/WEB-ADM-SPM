@@ -9,7 +9,7 @@ import {
   monthName, orderProgress, rupiah, statusForInvoice, supplierOrderReceivedQuantity, toNumber,
 } from './helpers.js';
 import { calculatorValues, pageTabs, renderPage, renderSignIn } from './views.js';
-import { filterOrders, productionOrderFields, supplierOrderFields } from './order-filters.js';
+import { compareCustomerOrders, filterOrders, productionOrderFields, supplierOrderFields } from './order-filters.js';
 import { downloadReportCsv, isDeprecatedReportCategory, reportCategoryOptions } from './reports.js';
 import { priceSpecs, pricelist } from './pricelist-data.js';
 import './style.css';
@@ -743,7 +743,7 @@ async function exportData(kind, format = 'csv') {
     ], ['Tanggal PO', 'Janji kirim', 'No. PO', 'Customer', 'SPM/SKG', 'Item', 'Size', 'QTY PO', 'Qty diproduksi', 'Delivery', 'Close/Kurang kirim', 'Price (Rp)', 'Total harga (Rp)', 'PPN PO (Rp)', 'Total price PO (Rp)', 'Jumlah jual (Rp)', 'PPN jual (Rp)', 'Jumlah jual+PPN (Rp)', 'Kurang jual (Rp)', 'Size Sheet', 'Floot', 'Scoor', 'Tinggi', 'Scoor 2', 'Status pesanan'], details, format);
   } else if (kind === 'supplier-po') {
     const orders = filterOrders(state.data.supplier_purchase_orders, state.supplierOrderMonth, state.search, supplierOrderFields)
-      .sort((a, b) => (a.order_date || '').localeCompare(b.order_date || '') || (a.po_number || '').localeCompare(b.po_number || '', 'id-ID'));
+      .sort(compareCustomerOrders);
     const items = orders.flatMap((order) => (order.items || []).map((item) => {
       const ordered = Number(item.qtyOrder) || 0; const received = supplierOrderReceivedQuantity(item); const price = Number(item.harga) || 0;
       const remaining = Math.max(ordered - received, 0); const receivedValue = received * price;
