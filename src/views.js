@@ -5,6 +5,7 @@ import {
 import { priceSpecs, pricelist } from './pricelist-data.js';
 import { renderReport } from './reports.js';
 import { filterOrders, customerOrderFields, productionOrderFields, supplierOrderFields, groupOrdersByCustomer } from './order-filters.js';
+import { renderBarcodePage } from './barcode.js';
 
 const money = (value) => rupiah(value);
 const CALCULATOR_PRE_TAX_DIVISOR = 1.1;
@@ -753,6 +754,7 @@ export function renderPage(tab, data, state) {
     supplier: () => supplierOrders(data, state),
     laporan: () => renderReport(data, state),
     kalkulator: () => calculator(state),
+    barcode: () => renderBarcodePage(state),
     impor: () => imports(state),
     'logs-input': () => inputLogs(state),
   };
@@ -765,7 +767,7 @@ export const pageTabs = [
   ['produksi', 'Produksi', 'factory'], ['po-customer', 'PO Customer', 'package'],
   ['supplier', 'PO Supplier', 'package'],
   ['laporan', 'Laporan', 'file'],
-  ['kalkulator', 'Kalkulator', 'calculator'], ['impor', 'Impor data', 'upload'],
+  ['kalkulator', 'Kalkulator', 'calculator'], ['barcode', 'Barcode', 'qrcode'], ['impor', 'Impor data', 'upload'],
   ['logs-input', 'Log Input', 'file'],
 ];
 

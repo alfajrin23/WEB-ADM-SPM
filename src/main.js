@@ -12,6 +12,35 @@ import { calculatorValues, pageTabs, renderPage, renderSignIn } from './views.js
 import { compareCustomerOrders, filterOrders, productionOrderFields, supplierOrderFields } from './order-filters.js';
 import { downloadReportCsv, isDeprecatedReportCategory, reportCategoryOptions } from './reports.js';
 import { priceSpecs, pricelist } from './pricelist-data.js';
+import {
+  BARCODE_PER_PAGE,
+  SAMPLE_PACKING_LIST,
+  SAMPLE_UNEVEN_LIST,
+  computePackQuantities,
+  createBarcodeItem,
+  createInitialBarcodeState,
+  downloadBarcodeExcel,
+  downloadBarcodePdf,
+  expandBarcodeLabels,
+  formatQtyToken,
+  formatSeq3,
+  itemStatus,
+  normalizeDescriptionKey,
+  parseBarcodePaste,
+  parseBarcodeWorkbook,
+  parseFlexibleNumber,
+  parsePackPattern,
+  qrMatrixToSvg,
+  renderBarcodeLabelModalBody,
+  renderBarcodePackModalBody,
+  renderBarcodePreviewContent,
+  renderBarcodeStandardsModalBody,
+  renderBarcodeSummaryCards,
+  saveBarcodeDraft,
+  saveCustomStandards,
+  sumPackQtys,
+  summarizePackQtys,
+} from './barcode.js';
 import './style.css';
 
 const emptyData = () => ({
@@ -28,6 +57,7 @@ const tablesByTab = {
   produksi: ['customer_orders', 'production_events'],
   supplier: ['supplier_purchase_orders'],
   kalkulator: [],
+  barcode: [],
   impor: [],
   'logs-input': [],
 };
@@ -85,6 +115,8 @@ const state = {
   importPreview: null,
   calculator: { substance: '3', spec: 'BC/F', panjang: '18', lebar: '18', tinggi: '28.5', diskon: '3', margin: '40', showPricelist: false },
   calculatorTarget: null,
+  barcode: createInitialBarcodeState(),
+  barcodePreviewTimer: null,
   poDraft: null,
   toastTimer: null,
   searchTimer: null,
@@ -204,7 +236,7 @@ function render() {
       <nav class="main-nav" aria-label="Menu utama">${tabs}</nav>
       <div class="account-menu"><span class="account-dot"></span><span class="account-email">${esc(displayName)}</span><button type="button" class="icon-button" aria-label="Keluar" title="Keluar" data-act="signout">${icon('logout', 17)}</button></div>
     </header>
-    <main class="workspace"><div class="workspace-tools"><div><span class="live-dot"></span><span>Data tersimpan di Supabase</span></div>${['tagihan', 'produksi', 'po-customer', 'supplier', 'laporan'].includes(state.tab) ? '' : `<label class="month-control"><span>Periode</span><input aria-label="Pilih periode" data-filter="month" type="month" value="${esc(state.month)}"></label>`}</div>
+    <main class="workspace"><div class="workspace-tools"><div><span class="live-dot"></span><span>Data tersimpan di Supabase</span></div>${['tagihan', 'produksi', 'po-customer', 'supplier', 'laporan', 'barcode'].includes(state.tab) ? '' : `<label class="month-control"><span>Periode</span><input aria-label="Pilih periode" data-filter="month" type="month" value="${esc(state.month)}"></label>`}</div>
       ${state.loadError ? `<div class="notice notice-warn setup-notice">${icon('alert', 18)}<span>${esc(state.loadError)}</span></div>` : ''}
       ${state.loading ? `<div class="loading-grid">${Array.from({ length: 6 }, () => '<div class="skeleton-card"></div>').join('')}</div>` : renderPage(state.tab, state.data, state)}
       <footer class="app-footer"><span>CV Surya Pratama Mandiri</span><span>Keuangan · PO · Produksi</span></footer>
@@ -1321,7 +1353,8 @@ async function handleClick(event) {
     try { await runImport(); } catch (error) { toast(friendlyError(error), 'error'); button.disabled = false; }
     return;
   }
-  if (action === 'dismiss-toast') { document.querySelector('.toast-stack').innerHTML = ''; }
+  if (action === 'dismiss-toast') { document.querySelector('.toast-stack').innerHTML = ''; return; }
+  if (action.startsWith('bc-')) { await handleBarcodeClick(action, button); return; }
 }
 
 async function readImportFile(file, sheetName) {
@@ -1352,6 +1385,15 @@ function handleInput(event) {
     updateCalculatorPreview();
     return;
   }
+  if (target.matches('[data-bc-paste-input]')) { state.barcode.pasteText = target.value; return; }
+  if (target.matches('[data-bc-default-do]')) {
+    state.barcode.defaultDo = target.value.trim();
+    saveBarcodeDraft(state.barcode);
+    return;
+  }
+  if (target.matches('[data-bc-field]')) { handleBarcodeInlineInput(target); return; }
+  if (target.matches('[data-bc-pack-input], [data-bc-modal-start-seq]')) { syncBarcodePackModalMeta(); return; }
+  if (target.matches('[data-bc-single-field]')) { syncBarcodeSingleLabelPreview(); return; }
   if (target.matches('[data-po-calc]')) updatePoPreview(target);
   if (target.matches('[data-customer-order-calc]')) updateCustomerOrderPreview(target);
 }
@@ -1404,6 +1446,8 @@ async function handleChange(event) {
   if (target.matches('[data-filter="invoiceMonth"]')) { state.invoiceMonth = target.value; render(); return; }
   if (target.matches('[data-import-file]')) { await readImportFile(target.files?.[0]); return; }
   if (target.matches('[data-import-sheet]')) { await readImportFile(state.importFile, target.value); return; }
+  if (target.matches('[data-bc-paste-mode]')) { state.barcode.pasteMode = target.value === 'append' ? 'append' : 'replace'; return; }
+  if (target.matches('[data-bc-file]')) { await handleBarcodeFileImport(target); return; }
   if (target.matches('[data-calc]')) {
     state.calculator[target.dataset.calc] = target.value;
     updateCalculatorPreview();
@@ -1442,6 +1486,619 @@ function updateCalculatorPreview() {
   if (usePriceButton) {
     usePriceButton.dataset.price = values.valid ? String(Math.round(values.sale)) : '0';
     usePriceButton.disabled = !values.valid;
+  }
+}
+
+function buildBarcodePackBoxHtml(qty, idx, baseSeq, firstQty) {
+  const seq = formatSeq3(baseSeq + idx);
+  const isDiff = Number(qty) !== Number(firstQty);
+  return `<div class="bc-pack-box ${isDiff ? 'is-diff' : ''}" data-bc-pack-box>
+    <label for="bc-pq-${idx}">Ikat <span class="mono">${seq}</span></label>
+    <div class="bc-pack-box-row">
+      <input id="bc-pq-${idx}" type="text" inputmode="decimal" name="pack_qty" class="mono" value="${esc(formatQtyToken(qty))}" autocomplete="off" required data-bc-pack-input>
+      <button type="button" class="icon-button danger-icon bc-pack-remove" data-act="bc-modal-remove-pack" aria-label="Hapus ikat ${seq}" title="Hapus ikat">${icon('close', 13)}</button>
+    </div>
+  </div>`;
+}
+
+function replaceBarcodeModalPackGrid(qtys) {
+  const grid = document.querySelector('[data-bc-pack-grid]');
+  if (!grid) return;
+  const startInput = document.querySelector('[data-bc-modal-start-seq]');
+  const baseSeq = Math.max(1, Math.floor(Number(startInput?.value) || 1));
+  const firstQty = qtys.length > 1 ? Number(qtys[0]) || 0 : NaN;
+  grid.innerHTML = qtys.map((qty, idx) => buildBarcodePackBoxHtml(qty, idx, baseSeq, firstQty)).join('');
+  syncBarcodePackModalMeta({ syncPattern: true });
+}
+
+function readBarcodeModalPackQtys() {
+  return [...document.querySelectorAll('[data-bc-pack-input]')].map((input) => {
+    const parsed = parseFlexibleNumber(input.value);
+    return parsed === null || parsed < 0 ? 0 : parsed;
+  });
+}
+
+function syncBarcodePackModalMeta({ syncPattern = true } = {}) {
+  const grid = document.querySelector('[data-bc-pack-grid]');
+  if (!grid) return;
+  const startInput = document.querySelector('[data-bc-modal-start-seq]');
+  const baseSeq = Math.max(1, Math.floor(Number(startInput?.value) || 1));
+  const boxes = [...grid.querySelectorAll('[data-bc-pack-box]')];
+  const qtys = readBarcodeModalPackQtys();
+  const firstQty = qtys.length > 1 ? qtys[0] : null;
+
+  boxes.forEach((box, idx) => {
+    const seq = formatSeq3(baseSeq + idx);
+    const label = box.querySelector('label');
+    const input = box.querySelector('input');
+    const removeBtn = box.querySelector('[data-act="bc-modal-remove-pack"]');
+    if (label) {
+      label.setAttribute('for', `bc-pq-${idx}`);
+      const span = label.querySelector('span');
+      if (span) span.textContent = seq;
+    }
+    if (input) input.id = `bc-pq-${idx}`;
+    if (removeBtn) removeBtn.setAttribute('aria-label', `Hapus ikat ${seq}`);
+    box.classList.toggle('is-diff', firstQty !== null && qtys[idx] !== firstQty);
+  });
+
+  const countEl = document.querySelector('[data-bc-modal-count]');
+  if (countEl) countEl.textContent = String(qtys.length);
+
+  const form = grid.closest('form');
+  const item = state.barcode.items.find((row) => row.id === form?.querySelector('[name="item_id"]')?.value);
+  const target = Number(item?.orderDeliv) || 0;
+  const total = sumPackQtys(qtys);
+  const delta = Math.round((total - target) * 1000) / 1000;
+  const sumEl = document.querySelector('[data-bc-modal-sum]');
+  if (sumEl) {
+    sumEl.classList.toggle('is-ok', delta === 0);
+    sumEl.classList.toggle('is-warn', delta !== 0);
+    sumEl.innerHTML = `Total ikat: <strong class="mono">${esc(formatQtyToken(total))}</strong> / <span class="mono">${esc(formatQtyToken(target))}</span> Pcs <span>${delta === 0 ? '(Cocok ✓)' : `(Selisih ${delta > 0 ? '+' : ''}${esc(formatQtyToken(delta))} Pcs)`}</span>`;
+  }
+
+  if (syncPattern) {
+    const patternInput = document.querySelector('[data-bc-modal-pattern]');
+    if (patternInput && document.activeElement !== patternInput) {
+      patternInput.value = summarizePackQtys(qtys);
+    }
+  }
+}
+
+function syncBarcodeSingleLabelPreview() {
+  const form = document.querySelector('.modal-form[data-action="bc-save-label"]');
+  if (!form) return;
+  const noDo = (form.querySelector('[name="no_do"]')?.value || '').trim();
+  const description = (form.querySelector('[name="description"]')?.value || '').trim();
+  const rawSeq = (form.querySelector('[name="seq"]')?.value || '').trim();
+  const seq = /^\d+$/.test(rawSeq) && Number(rawSeq) > 0 ? formatSeq3(Number(rawSeq)) : rawSeq || '001';
+  const rawQty = parseFlexibleNumber(form.querySelector('[name="qty"]')?.value);
+  const qtyText = formatQtyToken(rawQty === null || rawQty < 0 ? 0 : rawQty);
+  const code = `${noDo},${description},${seq},${qtyText}`;
+  const textEl = form.querySelector('[data-bc-single-text]');
+  const qrEl = form.querySelector('[data-bc-single-qr]');
+  if (textEl) textEl.textContent = code;
+  if (qrEl) qrEl.innerHTML = qrMatrixToSvg(code);
+}
+
+function scheduleBarcodePreviewRefresh() {
+  clearTimeout(state.barcodePreviewTimer);
+  state.barcodePreviewTimer = setTimeout(() => {
+    const host = document.querySelector('[data-bc-preview]');
+    if (host) host.innerHTML = renderBarcodePreviewContent(state.barcode);
+  }, 85);
+}
+
+function handleBarcodeInlineInput(target) {
+  const id = target.dataset.id;
+  const field = target.dataset.bcField;
+  const item = state.barcode.items.find((row) => row.id === id);
+  if (!item) return;
+
+  if (field === 'noDo') {
+    item.noDo = target.value.trim();
+    target.setAttribute('aria-invalid', item.noDo ? 'false' : 'true');
+  } else if (field === 'description') {
+    item.description = target.value.replace(/[\r\n\t]+/g, ' ').trim();
+    target.setAttribute('aria-invalid', item.description ? 'false' : 'true');
+    if (item.mode === 'auto') {
+      const calc = computePackQuantities(item.orderDeliv, item.pack, item.description, state.barcode.customStandards);
+      item.packQtys = calc.packQtys;
+      item.splitReason = calc.splitReason;
+      item.stdQtyUsed = calc.stdQtyUsed;
+    }
+  } else if (field === 'orderDeliv') {
+    const parsed = parseFlexibleNumber(target.value);
+    item.orderDeliv = parsed !== null && parsed > 0 ? parsed : 0;
+    target.setAttribute('aria-invalid', item.orderDeliv > 0 ? 'false' : 'true');
+    const calc = computePackQuantities(item.orderDeliv, item.pack, item.description, state.barcode.customStandards);
+    item.packQtys = calc.packQtys;
+    item.mode = 'auto';
+    item.splitReason = calc.splitReason;
+    item.stdQtyUsed = calc.stdQtyUsed;
+  } else if (field === 'pack') {
+    const parsed = parseFlexibleNumber(target.value);
+    let nextPack = parsed !== null && parsed > 0 ? Math.floor(parsed) : 0;
+    if (nextPack > 500) {
+      nextPack = 500;
+      target.value = '500';
+      toast('Maksimal 500 pack per baris item.', 'info');
+    }
+    item.pack = nextPack;
+    target.setAttribute('aria-invalid', item.pack > 0 ? 'false' : 'true');
+    const calc = computePackQuantities(item.orderDeliv, item.pack, item.description, state.barcode.customStandards);
+    item.packQtys = calc.packQtys;
+    item.mode = 'auto';
+    item.splitReason = calc.splitReason;
+    item.stdQtyUsed = calc.stdQtyUsed;
+    if (item.labelOverrides) {
+      for (const key of Object.keys(item.labelOverrides)) {
+        if (Number(key) >= nextPack) delete item.labelOverrides[key];
+      }
+    }
+  }
+
+  saveBarcodeDraft(state.barcode);
+
+  // Surgical DOM update of the edited row's derived cells + KPI strip (keeps input focus intact)
+  const tr = target.closest('tr[data-bc-row]');
+  if (tr) {
+    const status = itemStatus(item);
+    tr.className = ['uneven', 'warn', 'mismatch', 'error'].includes(status.kind) ? `bc-row-${status.kind}` : '';
+    const pill = tr.querySelector('.bc-pack-pill');
+    if (pill) {
+      pill.classList.toggle('is-mismatch', status.kind === 'mismatch');
+      pill.classList.toggle('is-uneven', status.kind === 'uneven');
+      const strong = pill.querySelector('strong');
+      if (strong) strong.textContent = summarizePackQtys(item.packQtys);
+    }
+    const meta = tr.querySelector('.bc-pack-meta');
+    if (meta) {
+      const start = formatSeq3(item.startSeq || 1);
+      const end = formatSeq3((item.startSeq || 1) + Math.max(0, item.packQtys.length - 1));
+      meta.textContent = `Urut ${item.pack > 0 ? `${start}–${end}` : '—'}`;
+    }
+    const statusCell = tr.querySelector('td[data-label="Status"]');
+    if (statusCell) {
+      const statusClass = status.kind === 'ok'
+        ? 'status-done'
+        : status.kind === 'custom'
+          ? 'status-partial'
+          : status.kind === 'uneven' || status.kind === 'warn'
+            ? 'status-late'
+            : 'status-open';
+      statusCell.innerHTML = `<span class="status ${statusClass}">${esc(status.label)}</span>${status.kind === 'mismatch' ? `<button type="button" class="text-button bc-sync-btn" data-act="bc-sync-order" data-id="${esc(item.id)}">Ubah Deliv → ${esc(formatQtyToken(status.totalPackQty))}</button>` : ''}`;
+    }
+  }
+
+  const summaryHost = document.querySelector('[data-bc-summary]');
+  if (summaryHost) summaryHost.innerHTML = renderBarcodeSummaryCards(state.barcode.items);
+
+  const hasLabels = expandBarcodeLabels(state.barcode.items).length > 0;
+  document.querySelectorAll('[data-act="bc-export-pdf"], [data-act="bc-export-xlsx"], [data-act="bc-print"]').forEach((btn) => {
+    btn.disabled = !hasLabels || Boolean(state.barcode.exporting);
+  });
+
+  scheduleBarcodePreviewRefresh();
+}
+
+function applyParsedBarcodeResult(parsed, sourceLabel = 'paste') {
+  const bc = state.barcode;
+  if (!parsed.items.length) {
+    bc.parseNotice = {
+      type: 'warn',
+      message: `Tidak ada baris valid yang terbaca dari ${sourceLabel}. Pastikan format kolom berisi No DO, Description, Order Deliv, dan Pack.`,
+      warnings: parsed.warnings,
+    };
+    render();
+    toast('Tidak ada baris data barcode yang terbaca.', 'error');
+    return;
+  }
+
+  bc.items = bc.pasteMode === 'append' ? [...bc.items, ...parsed.items] : parsed.items;
+  bc.previewPage = 'all';
+  saveBarcodeDraft(bc);
+
+  const addedLabels = parsed.items.reduce((sum, item) => sum + item.packQtys.length, 0);
+  const totalLabels = expandBarcodeLabels(bc.items).length;
+  const totalPages = Math.ceil(totalLabels / BARCODE_PER_PAGE);
+  const unevenCount = parsed.items.filter((item) => itemStatus(item).kind === 'uneven').length;
+  const skippedParts = [];
+  if (parsed.skippedHeaders) skippedParts.push(`${parsed.skippedHeaders} header`);
+  if (parsed.skippedTotals) skippedParts.push(`${parsed.skippedTotals} total`);
+  if (parsed.warnings.length) skippedParts.push(`${parsed.warnings.length} baris tidak dikenali`);
+
+  bc.parseNotice = {
+    type: parsed.warnings.length || unevenCount ? 'warn' : 'success',
+    message: `${integer(parsed.items.length)} baris (${integer(addedLabels)} label) berhasil diproses dari ${sourceLabel}. Total saat ini: ${integer(totalLabels)} label (${integer(totalPages)} halaman A4 3×9).${unevenCount ? ` ${integer(unevenCount)} baris memiliki sisa ikat — silakan periksa di tabel.` : ''}${skippedParts.length ? ` Dilewati: ${skippedParts.join(', ')}.` : ''}`,
+    warnings: parsed.warnings,
+  };
+  render();
+  toast(`${integer(addedLabels)} barcode QR berhasil dibuat (${integer(totalPages)} hal A4).`);
+}
+
+function handleBarcodePasteSubmit(form) {
+  const textarea = form.querySelector('[data-bc-paste-input]');
+  const text = textarea?.value || '';
+  const defaultDo = (form.querySelector('[data-bc-default-do]')?.value || '').trim();
+  state.barcode.pasteText = text;
+  state.barcode.defaultDo = defaultDo;
+
+  if (!text.trim()) {
+    if (textarea) {
+      textarea.setCustomValidity('Tempel data No DO, Description, Order Deliv, dan Pack terlebih dahulu.');
+      textarea.reportValidity();
+      textarea.setCustomValidity('');
+      textarea.focus();
+    }
+    return;
+  }
+
+  const parsed = parseBarcodePaste(text, {
+    defaultDo,
+    customStandards: state.barcode.customStandards,
+  });
+  applyParsedBarcodeResult(parsed, 'teks paste');
+}
+
+async function handleBarcodeFileImport(input) {
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const parsed = await parseBarcodeWorkbook(file, {
+      defaultDo: state.barcode.defaultDo,
+      customStandards: state.barcode.customStandards,
+    });
+    applyParsedBarcodeResult(parsed, `file ${file.name}${parsed.sheetName ? ` (${parsed.sheetName})` : ''}`);
+  } catch (error) {
+    toast(friendlyError(error), 'error');
+  }
+}
+
+function openBarcodePackModal(itemId) {
+  const item = state.barcode.items.find((row) => row.id === itemId);
+  if (!item) return;
+  openModal({
+    title: `Edit qty per ikat · DO ${item.noDo || '—'}`,
+    action: 'bc-save-packs',
+    submit: 'Simpan qty ikat',
+    width: 'modal-wide',
+    body: renderBarcodePackModalBody(item, state.barcode.customStandards),
+  });
+}
+
+function handleBarcodeSavePacks(form) {
+  const itemId = form.querySelector('[name="item_id"]')?.value;
+  const item = state.barcode.items.find((row) => row.id === itemId);
+  if (!item) return;
+
+  const qtys = readBarcodeModalPackQtys();
+  if (!qtys.length) {
+    toast('Minimal harus ada 1 ikat.', 'error');
+    return;
+  }
+  const startSeq = Math.max(1, Math.floor(Number(form.querySelector('[name="start_seq"]')?.value) || 1));
+  const syncOrder = Boolean(form.querySelector('[name="sync_order_deliv"]')?.checked);
+  const saveStd = Boolean(form.querySelector('[name="save_standard"]')?.checked);
+
+  item.packQtys = qtys;
+  item.pack = qtys.length;
+  item.startSeq = startSeq;
+  if (syncOrder) item.orderDeliv = sumPackQtys(qtys);
+  item.mode = 'custom';
+  item.splitReason = 'custom';
+  item.stdQtyUsed = qtys[0] || item.stdQtyUsed;
+  if (item.labelOverrides) {
+    for (const key of Object.keys(item.labelOverrides)) {
+      if (Number(key) >= qtys.length) delete item.labelOverrides[key];
+    }
+  }
+
+  if (saveStd && item.description && qtys[0] > 0) {
+    const norm = normalizeDescriptionKey(item.description);
+    state.barcode.customStandards = {
+      ...state.barcode.customStandards,
+      [norm]: { label: item.description, qty: qtys[0] },
+    };
+    saveCustomStandards(state.barcode.customStandards);
+  }
+
+  saveBarcodeDraft(state.barcode);
+  state.modal = null;
+  render();
+  toast(saveStd && qtys[0] > 0
+    ? `Qty per ikat disimpan & standar ${formatQtyToken(qtys[0])} pcs/ikat diingat.`
+    : 'Qty per ikat berhasil diperbarui.');
+}
+
+function handleBarcodeSaveLabel(form) {
+  const itemId = form.querySelector('[name="item_id"]')?.value;
+  const packIdx = Number(form.querySelector('[name="pack_idx"]')?.value);
+  const item = state.barcode.items.find((row) => row.id === itemId);
+  if (!item || !Number.isInteger(packIdx) || packIdx < 0 || packIdx >= item.packQtys.length) return;
+
+  const noDo = (form.querySelector('[name="no_do"]')?.value || '').trim();
+  const description = (form.querySelector('[name="description"]')?.value || '').trim();
+  const rawSeq = (form.querySelector('[name="seq"]')?.value || '').trim();
+  const parsedQty = parseFlexibleNumber(form.querySelector('[name="qty"]')?.value);
+  if (!noDo || !description || parsedQty === null || parsedQty < 0) {
+    toast('Lengkapi No DO, Description, dan Qty yang valid.', 'error');
+    return;
+  }
+
+  const defaultSeq = formatSeq3((item.startSeq || 1) + packIdx);
+  const nextSeq = /^\d+$/.test(rawSeq) && Number(rawSeq) > 0 ? formatSeq3(Number(rawSeq)) : rawSeq || defaultSeq;
+
+  item.packQtys[packIdx] = parsedQty;
+  item.mode = 'custom';
+  item.splitReason = 'custom';
+  item.labelOverrides = item.labelOverrides || {};
+  const ov = {};
+  if (noDo !== item.noDo) ov.noDo = noDo;
+  if (description !== item.description) ov.description = description;
+  if (nextSeq !== defaultSeq) ov.seq = nextSeq;
+  if (Object.keys(ov).length) item.labelOverrides[packIdx] = ov;
+  else delete item.labelOverrides[packIdx];
+
+  saveBarcodeDraft(state.barcode);
+  state.modal = null;
+  render();
+  toast(`Label ikat ${nextSeq} berhasil diperbarui.`);
+}
+
+function openBarcodeStandardsModal() {
+  openModal({
+    title: 'Standar isi per ikat (barang)',
+    width: 'modal-wide',
+    body: renderBarcodeStandardsModalBody(state.barcode.customStandards),
+  });
+}
+
+async function handleBarcodeClick(action, button) {
+  const bc = state.barcode;
+
+  if (action === 'bc-load-sample') {
+    const sample = button.dataset.sample === 'uneven' ? SAMPLE_UNEVEN_LIST : SAMPLE_PACKING_LIST;
+    const tsv = [
+      'No DO\tDescription\tOrder Deliv\tPack',
+      ...sample.map((row) => `${row.noDo}\t${row.description}\t${row.orderDeliv}\t${row.pack}`),
+    ].join('\n');
+    bc.pasteText = tsv;
+    bc.items = sample.map((row) => createBarcodeItem(row, bc.customStandards));
+    bc.previewPage = 'all';
+    const totalLabels = expandBarcodeLabels(bc.items).length;
+    const totalPages = Math.ceil(totalLabels / BARCODE_PER_PAGE);
+    bc.parseNotice = {
+      type: button.dataset.sample === 'uneven' ? 'warn' : 'info',
+      message: button.dataset.sample === 'uneven'
+        ? `Contoh 3 item dengan sisa ikat dari Excel dimuat (${integer(totalLabels)} label · ${integer(totalPages)} halaman A4). Perhatikan pembagian 7×20 + 1×10, 2×50 + 1×30, dan 10×50 + 1×20.`
+        : `Contoh Packing List DO 12593 dimuat: 16 item, 2.190 Pcs, ${integer(totalLabels)} label (${integer(totalPages)} halaman A4 3×9).`,
+      warnings: [],
+    };
+    saveBarcodeDraft(bc);
+    render();
+    toast(`${integer(totalLabels)} label contoh siap dilihat.`);
+    return;
+  }
+
+  if (action === 'bc-add-row') {
+    const lastDo = bc.items[bc.items.length - 1]?.noDo || bc.defaultDo || '';
+    const newItem = createBarcodeItem({ noDo: lastDo, description: '', orderDeliv: 0, pack: 1 }, bc.customStandards);
+    bc.items = [...bc.items, newItem];
+    saveBarcodeDraft(bc);
+    render();
+    setTimeout(() => {
+      const targetField = lastDo ? 'description' : 'noDo';
+      document.querySelector(`[data-bc-field="${targetField}"][data-id="${newItem.id}"]`)?.focus();
+    }, 30);
+    return;
+  }
+
+  if (action === 'bc-delete-row') {
+    bc.items = bc.items.filter((row) => row.id !== button.dataset.id);
+    saveBarcodeDraft(bc);
+    render();
+    toast('Baris barcode dihapus.', 'info');
+    return;
+  }
+
+  if (action === 'bc-clear-all') {
+    openModal({
+      title: 'Kosongkan daftar barcode?',
+      action: 'bc-confirm-clear',
+      submit: 'Ya, kosongkan',
+      body: `<p class="form-hint">Semua <strong>${integer(bc.items.length)} baris item</strong> pada daftar barcode saat ini akan dihapus. Standar isi per ikat yang tersimpan tidak ikut terhapus.</p>`,
+    });
+    return;
+  }
+
+  if (action === 'bc-recalc-all') {
+    bc.items = bc.items.map((item) => createBarcodeItem({
+      id: item.id,
+      noDo: item.noDo,
+      description: item.description,
+      orderDeliv: item.orderDeliv,
+      pack: item.pack,
+      startSeq: item.startSeq,
+    }, bc.customStandards));
+    saveBarcodeDraft(bc);
+    render();
+    toast('Pembagian qty per ikat dihitung ulang otomatis.', 'info');
+    return;
+  }
+
+  if (action === 'bc-sync-order') {
+    const item = bc.items.find((row) => row.id === button.dataset.id);
+    if (!item) return;
+    item.orderDeliv = sumPackQtys(item.packQtys);
+    saveBarcodeDraft(bc);
+    render();
+    toast(`Order Deliv disamakan menjadi ${formatQtyToken(item.orderDeliv)} Pcs.`);
+    return;
+  }
+
+  if (action === 'bc-edit-packs') {
+    openBarcodePackModal(button.dataset.id);
+    return;
+  }
+
+  if (action === 'bc-edit-label') {
+    const labels = expandBarcodeLabels(bc.items);
+    const label = labels.find((entry) => entry.rowId === button.dataset.id && entry.packIdx === Number(button.dataset.packIdx));
+    if (!label) return;
+    openModal({
+      title: `Edit label · ${label.seq}`,
+      action: 'bc-save-label',
+      submit: 'Simpan label',
+      body: renderBarcodeLabelModalBody(label),
+    });
+    return;
+  }
+
+  if (action === 'bc-modal-apply-std') {
+    const form = button.closest('form');
+    const item = bc.items.find((row) => row.id === form?.querySelector('[name="item_id"]')?.value);
+    const std = parseFlexibleNumber(form?.querySelector('[data-bc-modal-std]')?.value);
+    if (!item || std === null || std <= 0) {
+      toast('Masukkan angka standar qty/ikat lebih dari 0.', 'error');
+      return;
+    }
+    const currentCount = Math.max(1, form.querySelectorAll('[data-bc-pack-input]').length);
+    const calc = computePackQuantities(item.orderDeliv, currentCount, item.description, bc.customStandards, std);
+    replaceBarcodeModalPackGrid(calc.packQtys);
+    if (calc.splitReason === 'manual-std-overflow') {
+      const suggested = Math.max(1, Math.ceil(item.orderDeliv / std));
+      toast(`Dengan standar ${formatQtyToken(std)}, cukup ${suggested} pack. Hapus ikat bernilai 0 jika tidak diperlukan.`, 'info');
+    }
+    return;
+  }
+
+  if (action === 'bc-modal-apply-pattern') {
+    const form = button.closest('form');
+    const text = form?.querySelector('[data-bc-modal-pattern]')?.value || '';
+    const parsed = parsePackPattern(text);
+    if (!parsed || !parsed.length) {
+      toast('Format pola tidak valid. Contoh: 7x20 + 1x10 atau 50, 50, 30.', 'error');
+      return;
+    }
+    if (parsed.length > 500) {
+      toast('Maksimal 500 ikat per baris item.', 'error');
+      return;
+    }
+    replaceBarcodeModalPackGrid(parsed);
+    return;
+  }
+
+  if (action === 'bc-modal-auto-split') {
+    const form = button.closest('form');
+    const item = bc.items.find((row) => row.id === form?.querySelector('[name="item_id"]')?.value);
+    if (!item) return;
+    const currentCount = Math.max(1, form.querySelectorAll('[data-bc-pack-input]').length);
+    const calc = computePackQuantities(item.orderDeliv, currentCount, item.description, bc.customStandards);
+    replaceBarcodeModalPackGrid(calc.packQtys);
+    return;
+  }
+
+  if (action === 'bc-modal-add-pack') {
+    const qtys = readBarcodeModalPackQtys();
+    if (qtys.length >= 500) { toast('Maksimal 500 ikat per baris item.', 'info'); return; }
+    const last = qtys[qtys.length - 1] ?? 0;
+    replaceBarcodeModalPackGrid([...qtys, last]);
+    return;
+  }
+
+  if (action === 'bc-modal-remove-pack') {
+    const grid = button.closest('[data-bc-pack-grid]');
+    if (!grid || grid.querySelectorAll('[data-bc-pack-box]').length <= 1) {
+      toast('Minimal harus ada 1 ikat.', 'info');
+      return;
+    }
+    button.closest('[data-bc-pack-box]')?.remove();
+    syncBarcodePackModalMeta({ syncPattern: true });
+    return;
+  }
+
+  if (action === 'bc-open-standards') {
+    openBarcodeStandardsModal();
+    return;
+  }
+
+  if (action === 'bc-save-standard') {
+    const modal = button.closest('[data-modal-card]');
+    const label = (modal?.querySelector('[data-bc-std-desc]')?.value || '').trim();
+    const qty = parseFlexibleNumber(modal?.querySelector('[data-bc-std-qty]')?.value);
+    const norm = normalizeDescriptionKey(label);
+    if (!norm || qty === null || qty <= 0) {
+      toast('Isi nama barang dan qty standar lebih dari 0.', 'error');
+      return;
+    }
+    bc.customStandards = { ...bc.customStandards, [norm]: { label, qty } };
+    saveCustomStandards(bc.customStandards);
+    // Recalculate auto items that match this description
+    bc.items = bc.items.map((item) => {
+      if (item.mode === 'auto' && normalizeDescriptionKey(item.description) === norm) {
+        return createBarcodeItem({ ...item, mode: 'auto' }, bc.customStandards);
+      }
+      return item;
+    });
+    saveBarcodeDraft(bc);
+    openBarcodeStandardsModal();
+    toast(`Standar ${label} (${formatQtyToken(qty)} pcs/ikat) disimpan.`);
+    return;
+  }
+
+  if (action === 'bc-delete-standard') {
+    const key = button.dataset.key;
+    if (!key) return;
+    const next = { ...bc.customStandards };
+    delete next[key];
+    bc.customStandards = next;
+    saveCustomStandards(next);
+    openBarcodeStandardsModal();
+    toast('Standar kustom dihapus.', 'info');
+    return;
+  }
+
+  if (action === 'bc-preview-page') {
+    const raw = button.dataset.page;
+    bc.previewPage = raw === 'all' ? 'all' : Number(raw) || 0;
+    const host = document.querySelector('[data-bc-preview]');
+    if (host) host.innerHTML = renderBarcodePreviewContent(bc);
+    return;
+  }
+
+  if (action === 'bc-zoom') {
+    bc.previewZoom = ['65', '85', '100'].includes(button.dataset.zoom) ? button.dataset.zoom : '85';
+    document.querySelectorAll('[data-act="bc-zoom"]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.zoom === bc.previewZoom);
+    });
+    const stage = document.querySelector('.bc-pages-stage');
+    if (stage) stage.className = `bc-pages-stage bc-zoom-${bc.previewZoom}`;
+    return;
+  }
+
+  if (action === 'bc-print') {
+    if (!expandBarcodeLabels(bc.items).length) return;
+    window.print();
+    return;
+  }
+
+  if (action === 'bc-export-pdf' || action === 'bc-export-xlsx') {
+    if (bc.exporting) return;
+    const isPdf = action === 'bc-export-pdf';
+    bc.exporting = isPdf ? 'pdf' : 'xlsx';
+    render();
+    try {
+      if (isPdf) await downloadBarcodePdf(bc.items);
+      else await downloadBarcodeExcel(bc.items);
+      toast(`File ${isPdf ? 'PDF' : 'Excel (.xlsx)'} template A4 3×9 berhasil diunduh.`);
+    } catch (error) {
+      toast(friendlyError(error), 'error');
+    } finally {
+      bc.exporting = '';
+      render();
+    }
   }
 }
 
@@ -1487,7 +2144,20 @@ async function handleSubmit(event) {
     } finally { state.busy = false; render(); }
     return;
   }
+  if (form.dataset.form === 'bc-paste') { handleBarcodePasteSubmit(form); return; }
   if (form.dataset.form !== 'modal') return;
+  if (form.dataset.action === 'bc-save-packs') { handleBarcodeSavePacks(form); return; }
+  if (form.dataset.action === 'bc-save-label') { handleBarcodeSaveLabel(form); return; }
+  if (form.dataset.action === 'bc-confirm-clear') {
+    state.barcode.items = [];
+    state.barcode.parseNotice = null;
+    state.barcode.previewPage = 'all';
+    saveBarcodeDraft(state.barcode);
+    state.modal = null;
+    render();
+    toast('Daftar barcode dikosongkan.', 'info');
+    return;
+  }
   if (!validateMoneyInputs(form)) return;
   state.busy = true;
   const submit = form.querySelector('[type="submit"]'); if (submit) submit.disabled = true;

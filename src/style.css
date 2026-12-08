@@ -853,3 +853,360 @@ body[data-tab="supplier"] .summary-grid { grid-template-columns: repeat(5, minma
   .report-due-cards, .stock-material-grid { grid-template-columns: 1fr; }
   body[data-tab="supplier"] .summary-grid { grid-template-columns: 1fr; }
 }
+
+/* ==================== BARCODE DELIVERY MENU (A4 3x9 QR TEMPLATE) ==================== */
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+.bc-head-actions { flex-wrap: wrap; justify-content: flex-end; }
+.bc-quick-samples { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; flex: 0 0 auto; }
+.bc-btn-sm { min-height: 36px; padding: 0 12px; font-size: .72rem; border-radius: 11px; }
+.bc-file-btn { position: relative; cursor: pointer; }
+.bc-file-btn:has(input:focus-visible) { outline: 3px solid rgba(53, 107, 152, .28); outline-offset: 2px; }
+.bc-paste-form { display: grid; gap: 13px; }
+.bc-paste-top { display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr); align-items: end; gap: 14px; }
+.bc-optional { color: #8c979c; font-weight: 500; }
+.bc-mode-group { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 7px; }
+.bc-mode-group legend { padding: 0; color: #60717a; font-size: .7rem; font-weight: 700; }
+.bc-radio-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.bc-radio-chip {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 41px; padding: 0 13px;
+  border: 1px solid #e2dfd7; border-radius: 12px; background: #fffefa; color: var(--ink-soft);
+  cursor: pointer; font-size: .73rem; font-weight: 700; transition: .18s var(--ease);
+}
+.bc-radio-chip input { width: 15px; height: 15px; margin: 0; accent-color: var(--navy); }
+.bc-radio-chip:has(input:checked) { border-color: #b7c8d6; background: #edf2f6; color: var(--navy); }
+.bc-paste-textarea { min-height: 126px; font-size: .76rem; line-height: 1.55; white-space: pre; overflow-x: auto; tab-size: 4; }
+.bc-paste-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.bc-parse-notice { margin-top: 13px; }
+.bc-parse-notice > div { display: grid; gap: 6px; min-width: 0; }
+.bc-warn-details { font-size: .68rem; }
+.bc-warn-details summary { cursor: pointer; font-weight: 800; }
+.bc-warn-details ul { margin: 5px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+.bc-inline-alert { margin-bottom: 13px; }
+.bc-unit { font-size: .68em; font-weight: 600; color: var(--muted); }
+.bc-input-panel code, .bc-preview-panel code, .bc-modal-tools code {
+  padding: 1px 5px; border-radius: 5px; background: #f1eee6; color: var(--navy);
+  font: 600 .92em 'DM Mono', monospace;
+}
+.bc-input-panel kbd {
+  padding: 1px 5px; border: 1px solid #d8d4ca; border-bottom-width: 2px; border-radius: 5px;
+  background: #fffefa; color: var(--ink); font: 700 .88em 'DM Mono', monospace;
+}
+
+/* Editable Barcode Items Table with container query responsiveness */
+.bc-table-wrap { max-block-size: min(560px, 70vh); container-type: inline-size; }
+.bc-items-table { min-width: 820px; }
+.bc-items-table th.bc-col-no { width: 46px; text-align: center; }
+.bc-items-table tbody th.bc-col-no { position: sticky; inset-inline-start: 0; z-index: 1; background: #fffefa; color: #7a878d; font-size: .68rem; font-weight: 700; text-align: center; }
+.bc-items-table tbody tr:hover th.bc-col-no { background: #faf8f1; }
+.bc-items-table tbody tr.bc-row-uneven td, .bc-items-table tbody tr.bc-row-uneven th.bc-col-no { background: #fffbf0; }
+.bc-items-table tbody tr.bc-row-mismatch td, .bc-items-table tbody tr.bc-row-mismatch th.bc-col-no,
+.bc-items-table tbody tr.bc-row-error td, .bc-items-table tbody tr.bc-row-error th.bc-col-no { background: #fdf4f4; }
+.bc-cell-input {
+  width: 100%; min-width: 78px; min-height: 36px; padding: 6px 9px;
+  border: 1px solid transparent; border-radius: 9px; background: rgba(255, 254, 250, .75);
+  color: var(--ink); font-size: .74rem; transition: border-color .16s var(--ease), background .16s var(--ease);
+}
+.bc-cell-input:hover { border-color: #dedad0; background: #fffefa; }
+.bc-cell-input:focus { border-color: #9bb1c1; background: #fffefa; outline: 3px solid rgba(53, 107, 152, .18); outline-offset: 0; }
+.bc-cell-input[aria-invalid="true"] { border-color: #dfa6a8; background: #fff7f7; }
+.bc-cell-desc { min-width: 240px; font-weight: 600; }
+.bc-items-table td[data-label="No DO"] .bc-cell-input { max-width: 112px; }
+.bc-items-table td[data-label="Order Deliv"] .bc-cell-input { max-width: 96px; }
+.bc-items-table td[data-label="Pack"] .bc-cell-input { max-width: 76px; min-width: 64px; }
+.bc-pack-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+  border: 1px solid #d5dfe6; border-radius: 999px; background: #f1f5f8; color: var(--navy);
+  cursor: pointer; font-size: .7rem; transition: .16s var(--ease); text-align: left;
+}
+.bc-pack-pill:hover { border-color: #9ab2c4; background: #e6eef4; transform: translateY(-1px); }
+.bc-pack-pill.is-uneven { border-color: #e9cfa0; background: #fdf2dc; color: #7e5614; }
+.bc-pack-pill.is-mismatch { border-color: #e6b3b5; background: #fcebeb; color: #9c2f34; }
+.bc-pack-meta { display: block; margin-top: 4px; color: #7e8b92; font-size: .62rem; line-height: 1.35; }
+.bc-sync-btn { display: block; margin-top: 3px; padding: 2px 0; font-size: .63rem; color: #9c2f34; }
+.bc-table-empty { min-height: 110px; }
+
+@container (width < 660px) {
+  .bc-items-table, .bc-items-table thead, .bc-items-table tbody, .bc-items-table tr, .bc-items-table th, .bc-items-table td {
+    display: block; min-width: 0; width: 100%;
+  }
+  .bc-items-table thead { display: none; }
+  .bc-items-table tbody { display: grid; gap: 10px; padding: 10px; }
+  .bc-items-table tbody tr { border: 1px solid #e4e0d7; border-radius: 14px; overflow: hidden; background: #fffefa; }
+  .bc-items-table tbody th.bc-col-no {
+    position: sticky; inset-block-start: 0; z-index: 2; padding: 7px 12px; text-align: left;
+    border-bottom: 1px solid #ebe7dd; background: #f3f1ea;
+  }
+  .bc-items-table tbody th.bc-col-no::before { content: "Item #"; font-weight: 800; }
+  .bc-items-table td { display: grid; gap: 4px; padding: 8px 12px; text-align: left !important; }
+  .bc-items-table td::before {
+    content: attr(data-label); color: #74828a; font-size: .62rem; font-weight: 800;
+    letter-spacing: .07em; text-transform: uppercase;
+  }
+  .bc-items-table td .bc-cell-input { max-width: none !important; min-width: 0; border-color: #e3dfd6; text-align: left; }
+}
+
+/* Preview Stage & Exact Excel-Matched A4 3x9 Sheet */
+.bc-preview-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 0 0 auto; }
+.bc-zoom-group {
+  display: inline-flex; align-items: center; gap: 3px; padding: 3px;
+  border: 1px solid var(--line); border-radius: 99px; background: #f8f6f0;
+}
+.bc-page-tabs {
+  display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 14px; padding: 7px 9px;
+  border: 1px solid #e5e1d8; border-radius: 14px; background: #f9f7f1;
+}
+.bc-pages-stage {
+  display: grid; justify-items: center; gap: 22px; padding: 18px 12px; overflow-x: auto;
+  border: 1px solid #e4e0d7; border-radius: 16px;
+  background: repeating-linear-gradient(135deg, rgba(32, 60, 99, .025) 0, rgba(32, 60, 99, .025) 1px, transparent 1px, transparent 12px), #eceae2;
+}
+.bc-pages-stage.bc-zoom-65 { --bc-sheet-w: min(100%, 560px); --bc-font-px: 6.4px; }
+.bc-pages-stage.bc-zoom-85 { --bc-sheet-w: min(100%, 740px); --bc-font-px: 8.4px; }
+.bc-pages-stage.bc-zoom-100 { --bc-sheet-w: 880px; --bc-font-px: 10px; }
+.bc-sheet-wrap { width: var(--bc-sheet-w, min(100%, 740px)); display: grid; gap: 7px; }
+.bc-screen-hidden { display: none; }
+.bc-sheet-caption {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 0 4px; color: #5b6a73; font-size: .7rem;
+}
+.bc-sheet-caption strong { color: var(--navy); }
+.bc-a4-page {
+  width: 100%;
+  aspect-ratio: 210 / 297;
+  padding: 2.83% 3.02% 3.16%; /* exact Excel margins: T 8.4mm, L/R 6.35mm, B 9.4mm */
+  background: #ffffff;
+  border: 1px solid #d5d2c8;
+  box-shadow: 0 12px 30px rgba(29, 47, 64, .11);
+  color: #000000;
+}
+.bc-a4-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(9, minmax(0, 1fr));
+  column-gap: 0.76%; /* 1.5mm / 197.3mm */
+  row-gap: 0.58%;    /* 1.45mm / 251mm */
+  width: 100%;
+  height: 89.9%;     /* 251mm / 279.2mm matches BARCODE_DELIVERY.xlsb Sheet 1 PDF height */
+}
+.bc-label-card {
+  display: grid;
+  grid-template-columns: 53.69% 46.31%; /* exact Excel ratio 144pt : 124.2pt */
+  align-items: stretch;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid #000000;
+  border-radius: 0;
+  background: #ffffff;
+  color: #000000;
+  font-family: Calibri, 'DM Sans', Arial, sans-serif;
+  cursor: pointer;
+  text-align: center;
+  transition: box-shadow .14s var(--ease), background .14s var(--ease);
+}
+.bc-label-card:hover {
+  background: #f4f8fc;
+  box-shadow: 0 0 0 2px rgba(32, 60, 99, .35);
+  z-index: 2;
+}
+.bc-label-card.is-remainder { background: #fff9e6; }
+.bc-label-card.is-override { box-shadow: inset 0 0 0 1.5px #3d6b98; }
+.bc-label-text {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3% 5%;
+  border-right: 1px solid #000000;
+  color: #000000;
+  font-size: var(--bc-font-px, 8.4px);
+  line-height: 1.24;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: hidden;
+  text-align: center;
+}
+.bc-label-qr {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5.2% 8.5%;
+  min-width: 0;
+  min-height: 0;
+  background: #ffffff;
+}
+.bc-qr-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+}
+.bc-empty-preview { padding: 40px 20px; }
+
+/* Pack Editor Modal & Single Label Modal & Standards Modal */
+.bc-modal-item-meta {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 14px; border: 1px solid #e6e2d8; border-radius: 14px; background: #f8f6f0;
+}
+.bc-modal-item-meta > div:first-child { display: grid; gap: 3px; }
+.bc-modal-item-meta strong { color: var(--ink); font-size: .86rem; }
+.bc-modal-item-meta small { color: #677680; font-size: .7rem; }
+.bc-modal-sum {
+  padding: 6px 11px; border: 1px solid; border-radius: 999px; font-size: .72rem; font-weight: 700;
+}
+.bc-modal-sum.is-ok { border-color: #c6e0cf; background: #ebf6ee; color: #256445; }
+.bc-modal-sum.is-warn { border-color: #e9c0c2; background: #fceeee; color: #9c2f34; }
+.bc-modal-tools {
+  display: grid; grid-template-columns: 1fr 1.15fr 130px; gap: 11px;
+  padding: 12px 13px; border: 1px solid #ebe7dd; border-radius: 14px; background: #fffefa;
+}
+.bc-inline-group { display: flex; gap: 6px; align-items: stretch; }
+.bc-inline-group input { flex: 1; min-width: 0; }
+.bc-inline-group .button { flex: 0 0 auto; min-height: 41px; }
+.bc-pack-grid-head {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  font-size: .73rem; font-weight: 700; color: var(--ink-soft);
+}
+.bc-pack-grid-actions { display: inline-flex; gap: 12px; }
+.bc-pack-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px;
+  max-height: 290px; overflow: auto; padding: 4px 2px;
+}
+.bc-pack-box {
+  display: grid; gap: 5px; padding: 8px; border: 1px solid #e4e0d7; border-radius: 11px; background: #fffefa;
+}
+.bc-pack-box.is-diff { border-color: #e6c68a; background: #fff9e8; }
+.bc-pack-box label { color: #677680; font-size: .64rem; font-weight: 800; }
+.bc-pack-box-row { display: flex; align-items: center; gap: 4px; }
+.bc-pack-box input {
+  width: 100%; min-width: 0; min-height: 33px; padding: 4px 7px;
+  border: 1px solid #dedad0; border-radius: 8px; background: #ffffff;
+  color: var(--ink); font-size: .78rem; font-weight: 700; text-align: right;
+}
+.bc-pack-remove { width: 24px; height: 24px; border-radius: 7px; }
+.bc-modal-checks { display: grid; gap: 7px; padding-top: 2px; }
+.bc-checkbox-line {
+  display: flex; align-items: flex-start; gap: 8px; color: #54646e; font-size: .72rem; line-height: 1.45; cursor: pointer;
+}
+.bc-checkbox-line input { width: 16px; height: 16px; margin-top: 1px; flex: 0 0 auto; accent-color: var(--navy); }
+.bc-single-preview {
+  display: flex; justify-content: center; padding: 14px; border: 1px solid #e4e0d7; border-radius: 14px; background: #f2f0e8;
+}
+.bc-label-card-lg { width: min(100%, 340px); height: 140px; cursor: default; --bc-font-px: 13px; }
+.bc-label-card-lg:hover { background: #ffffff; box-shadow: none; }
+.bc-single-link-wrap { justify-content: flex-end; }
+.bc-std-add-row { display: grid; grid-template-columns: 1fr 125px auto; align-items: end; gap: 9px; margin: 8px 0 12px; }
+.bc-std-save-btn { min-height: 41px; }
+.bc-std-table-wrap { max-height: 360px; }
+.bc-std-table { min-width: 460px; }
+
+@media (max-width: 780px) {
+  .bc-paste-top, .bc-modal-tools, .bc-std-add-row { grid-template-columns: 1fr; }
+  .bc-head-actions { justify-content: flex-start; }
+  .bc-pages-stage { padding: 10px 6px; }
+  .bc-pages-stage.bc-zoom-85, .bc-pages-stage.bc-zoom-65 { --bc-font-px: clamp(4.2px, 1.35vw, 8px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bc-label-card, .bc-pack-pill, .bc-cell-input { transition: none; }
+}
+
+/* Exact A4 Portrait 3x9 Print Mode for Barcode tab (keeps Laporan & Supplier landscape untouched) */
+@page barcode-sheet {
+  size: A4 portrait;
+  margin: 0;
+}
+@media print {
+  body[data-tab="barcode"] .topbar,
+  body[data-tab="barcode"] .workspace-tools,
+  body[data-tab="barcode"] .bc-screen-chrome,
+  body[data-tab="barcode"] .bc-page-tabs,
+  body[data-tab="barcode"] .bc-sheet-caption,
+  body[data-tab="barcode"] .app-footer,
+  body[data-tab="barcode"] .modal-backdrop,
+  body[data-tab="barcode"] .toast-stack { display: none !important; }
+
+  body[data-tab="barcode"] { background: #ffffff !important; margin: 0 !important; padding: 0 !important; }
+  body[data-tab="barcode"] .app-shell,
+  body[data-tab="barcode"] .workspace,
+  body[data-tab="barcode"] .bc-preview-panel,
+  body[data-tab="barcode"] .bc-preview-host,
+  body[data-tab="barcode"] .bc-pages-stage {
+    width: auto !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    display: block !important;
+    animation: none !important;
+  }
+  body[data-tab="barcode"] .bc-sheet-wrap,
+  body[data-tab="barcode"] .bc-sheet-wrap.bc-screen-hidden {
+    display: block !important;
+    width: 210mm !important;
+    height: 297mm !important;
+    margin: 0 !important;
+    page: barcode-sheet;
+    break-after: page;
+    page-break-after: always;
+  }
+  body[data-tab="barcode"] .bc-sheet-wrap:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+  body[data-tab="barcode"] .bc-a4-page {
+    width: 210mm !important;
+    height: 297mm !important;
+    aspect-ratio: auto !important;
+    padding: 8.4mm 6.35mm 9.4mm !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+  body[data-tab="barcode"] .bc-a4-grid {
+    column-gap: 1.5mm !important;
+    row-gap: 1.45mm !important;
+    width: 197.3mm !important;
+    height: 251mm !important;
+  }
+  body[data-tab="barcode"] .bc-label-card,
+  body[data-tab="barcode"] .bc-label-card.is-remainder,
+  body[data-tab="barcode"] .bc-label-card.is-override {
+    border: 0.22mm solid #000000 !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body[data-tab="barcode"] .bc-label-text {
+    border-right: 0.22mm solid #000000 !important;
+    font-size: 7.4pt !important;
+    line-height: 1.24 !important;
+    padding: 1.6mm 2mm !important;
+    color: #000000 !important;
+  }
+  body[data-tab="barcode"] .bc-label-qr {
+    padding: 1.5mm 3mm !important;
+  }
+}
