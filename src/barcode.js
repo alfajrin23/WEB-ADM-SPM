@@ -1,4 +1,4 @@
-import QRCode from 'qrcode';
+import { createExcelQrMatrix, qrMatrixToPngBase64 } from './qr-excel.js';
 import { escapeHtml as esc, icon, integer } from './helpers.js';
 
 export const BARCODE_COLS = 3;
@@ -818,9 +818,9 @@ export function paginateLabels(labels = [], perPage = BARCODE_PER_PAGE) {
   return pages;
 }
 
-// Match BARCODE_DELIVERY.xlsb's VBA =QRCode() behavior:
-// Pick the smallest QR version (largest, easiest-to-scan modules), and within that version
-// pick the highest error-correction level (H -> Q -> M -> L) that still fits!
+// Match BARCODE_DELIVERY.xlsb's VBA =QRCode() (ModulQRcode / Alois Zingl V1.1) bit-for-bit:
+// Single-mode encoding (numeric / alphanumeric / binary UTF-8, NO mixed-segment splitting),
+// smallest standard QR version, automatic EC upgrade (L -> M -> Q -> H), and exact mask scoring.
 const qrMatrixCache = new Map();
 const qrSvgCache = new Map();
 
@@ -829,27 +829,7 @@ export function createOptimalQrMatrix(text) {
   const cached = qrMatrixCache.get(payload);
   if (cached) return cached;
 
-  const base = QRCode.create(payload, { errorCorrectionLevel: 'L' });
-  const targetSize = base.modules.size;
-  let chosen = base;
-  let chosenLevel = 'L';
-
-  for (const level of ['H', 'Q', 'M']) {
-    try {
-      const candidate = QRCode.create(payload, { errorCorrectionLevel: level });
-      if (candidate.modules.size === targetSize) {
-        chosen = candidate;
-        chosenLevel = level;
-        break;
-      }
-    } catch {
-      // Payload too long for this error-correction level
-    }
-  }
-
-  const size = chosen.modules.size;
-  const data = chosen.modules.data;
-  const entry = { size, data, level: chosenLevel };
+  const entry = createExcelQrMatrix(payload);
   if (qrMatrixCache.size > 4000) qrMatrixCache.clear();
   qrMatrixCache.set(payload, entry);
   return entry;
@@ -881,15 +861,8 @@ export function qrMatrixToSvg(text) {
   return svg;
 }
 
-async function qrToPngBase64(text) {
-  const { level } = createOptimalQrMatrix(text);
-  const dataUrl = await QRCode.toDataURL(String(text || ' '), {
-    errorCorrectionLevel: level,
-    margin: 0,
-    scale: 10,
-    color: { dark: '#000000', light: '#ffffff' },
-  });
-  return dataUrl.split(',')[1];
+function qrToPngBase64(text) {
+  return qrMatrixToPngBase64(createOptimalQrMatrix(text), 10, 0);
 }
 
 function triggerBlobDownload(blob, filename) {
