@@ -58,10 +58,10 @@ export const SAMPLE_PACKING_LIST = [
   { noDo: '12593', description: 'LINNING - HINO HJP', orderDeliv: 40, pack: 4 },
   { noDo: '12593', description: 'LINNING S/F HIACE', orderDeliv: 80, pack: 8 },
   { noDo: '12593', description: 'SEGI 3 - HINO HJP', orderDeliv: 120, pack: 4 },
-  { noDo: '12593', description: 'SEGI 3 K250 (E) S/F HIACE', orderDeliv: 320, pack: 8 },
-  { noDo: '12593', description: 'SEGI 3 T150 (Z) S/F HIACE', orderDeliv: 160, pack: 8 },
+  { noDo: '12593', description: 'SEGI 3 K250 (E)  S/F HIACE', orderDeliv: 320, pack: 8 },
+  { noDo: '12593', description: 'SEGI 3 T150 (Z)  S/F HIACE', orderDeliv: 160, pack: 8 },
   { noDo: '12593', description: 'SEGI 3 T250 (A) S/F HIACE', orderDeliv: 160, pack: 4 },
-  { noDo: '12593', description: 'SEGI 3 T250 KHUSUS (D) HIACE', orderDeliv: 480, pack: 12 },
+  { noDo: '12593', description: 'SEGI 3 T250 KHUSUS (D)  HIACE', orderDeliv: 480, pack: 12 },
   { noDo: '12593', description: 'SEGI 7 - HINO HJP', orderDeliv: 80, pack: 4 },
   { noDo: '12593', description: 'TOP - HINO HJP', orderDeliv: 20, pack: 4 },
   { noDo: '12593', description: 'TOP CARTON S/F HIACE', orderDeliv: 40, pack: 8 },
@@ -80,6 +80,13 @@ let uidCounter = 1;
 export function nextBarcodeRowId() {
   uidCounter += 1;
   return `bc_${Date.now().toString(36)}_${uidCounter.toString(36)}`;
+}
+
+export function sanitizeBarcodeDescription(value = '') {
+  return String(value ?? '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim();
 }
 
 export function normalizeDescriptionKey(description = '') {
@@ -309,7 +316,7 @@ export function computePackQuantities(orderDeliv, pack, description = '', custom
 
 export function createBarcodeItem(raw, customStandards = {}) {
   const noDo = String(raw?.noDo ?? '').trim();
-  const description = String(raw?.description ?? '').replace(/[\r\n\t]+/g, ' ').trim();
+  const description = sanitizeBarcodeDescription(raw?.description);
   const orderDeliv = Math.max(0, roundQty(Number(raw?.orderDeliv) || 0));
   const pack = Math.max(0, Math.floor(Number(raw?.pack) || 0));
   const startSeq = Math.max(1, Math.floor(Number(raw?.startSeq) || 1));
@@ -512,15 +519,30 @@ function splitCsvLine(line, delimiter = ',') {
   return cells;
 }
 
-function splitRowLine(line) {
-  if (line.includes('\t')) return line.split('\t').map((c) => c.replace(/^"(.*)"$/, '$1').trim());
-  if (line.includes(';')) return splitCsvLine(line, ';');
-  if (line.includes('|')) return line.split('|').map((c) => c.trim()).filter((_, idx, arr) => {
-    if ((idx === 0 || idx === arr.length - 1) && arr[idx] === '') return false;
-    return true;
-  });
-  if (line.includes(',')) return splitCsvLine(line, ',');
-  return line.trim().split(/\s{2,}/).map((c) => c.trim());
+function splitRowLineWithMeta(line) {
+  if (line.includes('\t')) {
+    return {
+      delimiter: 'tab',
+      cells: line.split('\t').map((c) => c.replace(/^"(.*)"$/, '$1').replace(/""/g, '"').trim()),
+    };
+  }
+  if (line.includes(';')) return { delimiter: 'semicolon', cells: splitCsvLine(line, ';') };
+  if (line.includes('|')) {
+    return {
+      delimiter: 'pipe',
+      cells: line.split('|').map((c) => c.trim()).filter((_, idx, arr) => {
+        if ((idx === 0 || idx === arr.length - 1) && arr[idx] === '') return false;
+        return true;
+      }),
+    };
+  }
+  if (line.includes(',')) return { delimiter: 'comma', cells: splitCsvLine(line, ',') };
+  const trimmed = line.trim();
+  if (/\s{3,}/.test(trimmed)) {
+    const wideCells = trimmed.split(/\s{3,}/).map((c) => c.trim());
+    if (wideCells.length >= 3) return { delimiter: 'space3', cells: wideCells };
+  }
+  return { delimiter: 'space2', cells: trimmed.split(/\s{2,}/).map((c) => c.trim()) };
 }
 
 function detectHeaderMap(cells) {
@@ -565,19 +587,27 @@ function isLikelyDateToken(value) {
  * Parse a 2D array of string/number cells (from clipboard paste OR Excel sheet)
  * into barcode items + parse summary.
  */
-export function parseBarcodeRows(rawRows, { defaultDo = '', customStandards = {} } = {}) {
+export function parseBarcodeRows(rawRows, { defaultDo = '', customStandards = {}, rowDelimiters = null } = {}) {
   const items = [];
   const warnings = [];
   let skippedHeaders = 0;
   let skippedTotals = 0;
   let headerMap = null;
+  let headerColCount = 0;
   let lastDo = String(defaultDo || '').trim();
 
   // Handle Excel 2-row headers (e.g., "Order" in row 1, "Deliv" in row 2)
-  const rows = rawRows.filter((r) => Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== ''));
+  const entries = [];
+  for (let idx = 0; idx < rawRows.length; idx += 1) {
+    const r = rawRows[idx];
+    if (Array.isArray(r) && r.some((c) => String(c ?? '').trim() !== '')) {
+      entries.push({ row: r, delimiter: Array.isArray(rowDelimiters) ? rowDelimiters[idx] : null });
+    }
+  }
 
-  for (let i = 0; i < rows.length; i += 1) {
-    const cells = rows[i].map((c) => String(c ?? '').trim());
+  for (let i = 0; i < entries.length; i += 1) {
+    const rowDelimiter = entries[i].delimiter;
+    const cells = entries[i].row.map((c) => String(c ?? '').trim());
     if (isSummaryRow(cells)) {
       skippedTotals += 1;
       continue;
@@ -587,15 +617,18 @@ export function parseBarcodeRows(rawRows, { defaultDo = '', customStandards = {}
       const detected = detectHeaderMap(cells);
       if (detected) {
         headerMap = detected;
+        headerColCount = cells.length;
         skippedHeaders += 1;
         continue;
       }
       // Try combining row i and row i+1 if multi-line header ("Order" + "Deliv")
-      if (i + 1 < rows.length && rows[i].length >= 4) {
-        const combined = cells.map((c, col) => `${c} ${String(rows[i + 1][col] ?? '').trim()}`.trim());
+      if (i + 1 < entries.length && entries[i].row.length >= 4) {
+        const nextRow = entries[i + 1].row;
+        const combined = cells.map((c, col) => `${c} ${String(nextRow[col] ?? '').trim()}`.trim());
         const det2 = detectHeaderMap(combined);
-        if (det2 && rows[i + 1].every((c) => parseFlexibleNumber(c) === null || String(c).trim() === '')) {
+        if (det2 && nextRow.every((c) => parseFlexibleNumber(c) === null || String(c).trim() === '')) {
           headerMap = det2;
+          headerColCount = cells.length;
           skippedHeaders += 2;
           i += 1;
           continue;
@@ -612,13 +645,28 @@ export function parseBarcodeRows(rawRows, { defaultDo = '', customStandards = {}
     let pack = null;
 
     if (headerMap && headerMap.descIdx >= 0 && headerMap.delivIdx >= 0 && headerMap.packIdx >= 0) {
-      noDo = headerMap.doIdx >= 0 ? (cells[headerMap.doIdx] || '') : '';
-      description = cells[headerMap.descIdx] || '';
-      orderDeliv = parseFlexibleNumber(cells[headerMap.delivIdx]);
-      pack = parseFlexibleNumber(cells[headerMap.packIdx]);
+      let mappedCells = cells;
+      if (
+        rowDelimiter === 'space2'
+        && headerColCount > 0
+        && cells.length > headerColCount
+        && headerMap.descIdx < headerMap.delivIdx
+        && parseFlexibleNumber(cells[headerMap.delivIdx]) === null
+      ) {
+        const extra = cells.length - headerColCount;
+        mappedCells = [
+          ...cells.slice(0, headerMap.descIdx),
+          cells.slice(headerMap.descIdx, headerMap.descIdx + extra + 1).join('  '),
+          ...cells.slice(headerMap.descIdx + extra + 1),
+        ];
+      }
+      noDo = headerMap.doIdx >= 0 ? (mappedCells[headerMap.doIdx] || '') : '';
+      description = mappedCells[headerMap.descIdx] || '';
+      orderDeliv = parseFlexibleNumber(mappedCells[headerMap.delivIdx]);
+      pack = parseFlexibleNumber(mappedCells[headerMap.packIdx]);
       // Handle stray checkmark cell shifting values right by 0 or included in same cell
-      if (orderDeliv === null && /^[✓✔√vV]+$/.test(cells[headerMap.delivIdx] || '') && headerMap.delivIdx + 1 < cells.length) {
-        orderDeliv = parseFlexibleNumber(cells[headerMap.delivIdx + 1]);
+      if (orderDeliv === null && /^[✓✔√vV]+$/.test(mappedCells[headerMap.delivIdx] || '') && headerMap.delivIdx + 1 < mappedCells.length) {
+        orderDeliv = parseFlexibleNumber(mappedCells[headerMap.delivIdx + 1]);
       }
     } else {
       // Headerless smart extraction supporting:
@@ -641,7 +689,7 @@ export function parseBarcodeRows(rawRows, { defaultDo = '', customStandards = {}
         const unitPos = nonEmpty.findIndex((c, idx) => idx >= 3 && isUnitToken(c));
         if (datePos >= 1 && unitPos > datePos + 1) {
           noDo = isPureRowNumber(nonEmpty[0]) && datePos >= 3 ? nonEmpty[1] : nonEmpty[0];
-          description = nonEmpty.slice(datePos + 1, unitPos - 1).join(' ');
+          description = nonEmpty.slice(datePos + 1, unitPos - 1).join(rowDelimiter === 'space2' ? '  ' : ' ');
           orderDeliv = parseFlexibleNumber(nonEmpty[unitPos - 1]);
           pack = parseFlexibleNumber(nonEmpty[nonEmpty.length - 1]);
         } else if (unitPos >= 3) {
@@ -664,10 +712,23 @@ export function parseBarcodeRows(rawRows, { defaultDo = '', customStandards = {}
             pack = n2;
           }
         } else if (nonEmpty.length === 4) {
-          noDo = nonEmpty[0];
-          description = nonEmpty[1];
-          orderDeliv = parseFlexibleNumber(nonEmpty[2]);
-          pack = parseFlexibleNumber(nonEmpty[3]);
+          if (
+            rowDelimiter === 'space2'
+            && /\s/.test(nonEmpty[0])
+            && parseFlexibleNumber(nonEmpty[2]) !== null
+            && parseFlexibleNumber(nonEmpty[3]) !== null
+          ) {
+            // 3-column space-delimited paste where Description contained an internal double space
+            noDo = '';
+            description = nonEmpty.slice(0, 2).join('  ');
+            orderDeliv = parseFlexibleNumber(nonEmpty[2]);
+            pack = parseFlexibleNumber(nonEmpty[3]);
+          } else {
+            noDo = nonEmpty[0];
+            description = nonEmpty[1];
+            orderDeliv = parseFlexibleNumber(nonEmpty[2]);
+            pack = parseFlexibleNumber(nonEmpty[3]);
+          }
         } else if (nonEmpty.length === 5) {
           if (isUnitToken(nonEmpty[3])) {
             // No DO | Description | Order Deliv | Unit | Pack
@@ -682,11 +743,11 @@ export function parseBarcodeRows(rawRows, { defaultDo = '', customStandards = {}
             orderDeliv = parseFlexibleNumber(nonEmpty[3]);
             pack = parseFlexibleNumber(nonEmpty[4]);
           } else {
-            // Unquoted comma inside description
+            // Unquoted comma inside description, or double space inside space-delimited description
             noDo = nonEmpty[0];
             pack = parseFlexibleNumber(nonEmpty[nonEmpty.length - 1]);
             orderDeliv = parseFlexibleNumber(nonEmpty[nonEmpty.length - 2]);
-            description = nonEmpty.slice(1, -2).join(', ');
+            description = nonEmpty.slice(1, -2).join(rowDelimiter === 'space2' ? '  ' : ', ');
           }
         } else {
           // Strip trailing unit if present between Order Deliv and Pack
@@ -700,7 +761,7 @@ export function parseBarcodeRows(rawRows, { defaultDo = '', customStandards = {}
             const startDesc = hasRowNo ? 2 : 1;
             const endDesc = isUnitToken(prevToken) ? nonEmpty.length - 3 : nonEmpty.length - 2;
             noDo = hasRowNo ? nonEmpty[1] : nonEmpty[0];
-            description = nonEmpty.slice(startDesc, endDesc).join(' ');
+            description = nonEmpty.slice(startDesc, endDesc).join(rowDelimiter === 'space2' ? '  ' : ' ');
             orderDeliv = prevNum;
             pack = lastNum;
           }
@@ -711,7 +772,7 @@ export function parseBarcodeRows(rawRows, { defaultDo = '', customStandards = {}
     noDo = String(noDo || '').trim();
     if (!noDo && lastDo) noDo = lastDo;
     if (noDo) lastDo = noDo;
-    description = String(description || '').replace(/\s+/g, ' ').trim();
+    description = sanitizeBarcodeDescription(description);
 
     if (!description || orderDeliv === null || pack === null) {
       // Skip non-data footer/header lines like "CV. Surya Pratama Mandiri" silently only if looks like title
@@ -742,11 +803,14 @@ export function parseBarcodeRows(rawRows, { defaultDo = '', customStandards = {}
 
 export function parseBarcodePaste(text, options = {}) {
   const rawLines = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-  const rows = rawLines
+  const parsedLines = rawLines
     .map((line) => line.trimEnd())
     .filter((line) => line.trim() !== '')
-    .map((line) => splitRowLine(line));
-  return parseBarcodeRows(rows, options);
+    .map((line) => splitRowLineWithMeta(line));
+  return parseBarcodeRows(
+    parsedLines.map((entry) => entry.cells),
+    { ...options, rowDelimiters: parsedLines.map((entry) => entry.delimiter) },
+  );
 }
 
 export async function parseBarcodeWorkbook(file, options = {}) {
@@ -781,7 +845,7 @@ export function expandBarcodeLabels(items = []) {
     for (let packIdx = 0; packIdx < qtys.length; packIdx += 1) {
       const ov = overrides[packIdx] || {};
       const noDo = String(ov.noDo ?? item.noDo ?? '').trim();
-      const description = String(ov.description ?? item.description ?? '').trim();
+      const description = sanitizeBarcodeDescription(ov.description ?? item.description ?? '');
       const seqNum = ov.seq != null && ov.seq !== '' ? Number(ov.seq) : baseSeq + packIdx;
       const seq = Number.isFinite(seqNum) && seqNum > 0 ? formatSeq3(seqNum) : String(ov.seq || formatSeq3(baseSeq + packIdx));
       const qty = Math.max(0, roundQty(Number(qtys[packIdx]) || 0));

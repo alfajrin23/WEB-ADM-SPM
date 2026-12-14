@@ -36,6 +36,7 @@ import {
   renderBarcodePreviewContent,
   renderBarcodeStandardsModalBody,
   renderBarcodeSummaryCards,
+  sanitizeBarcodeDescription,
   saveBarcodeDraft,
   saveCustomStandards,
   sumPackQtys,
@@ -1569,7 +1570,7 @@ function syncBarcodeSingleLabelPreview() {
   const form = document.querySelector('.modal-form[data-action="bc-save-label"]');
   if (!form) return;
   const noDo = (form.querySelector('[name="no_do"]')?.value || '').trim();
-  const description = (form.querySelector('[name="description"]')?.value || '').trim();
+  const description = sanitizeBarcodeDescription(form.querySelector('[name="description"]')?.value);
   const rawSeq = (form.querySelector('[name="seq"]')?.value || '').trim();
   const seq = /^\d+$/.test(rawSeq) && Number(rawSeq) > 0 ? formatSeq3(Number(rawSeq)) : rawSeq || '001';
   const rawQty = parseFlexibleNumber(form.querySelector('[name="qty"]')?.value);
@@ -1599,7 +1600,7 @@ function handleBarcodeInlineInput(target) {
     item.noDo = target.value.trim();
     target.setAttribute('aria-invalid', item.noDo ? 'false' : 'true');
   } else if (field === 'description') {
-    item.description = target.value.replace(/[\r\n\t]+/g, ' ').trim();
+    item.description = sanitizeBarcodeDescription(target.value);
     target.setAttribute('aria-invalid', item.description ? 'false' : 'true');
     if (item.mode === 'auto') {
       const calc = computePackQuantities(item.orderDeliv, item.pack, item.description, state.barcode.customStandards);
@@ -1819,7 +1820,7 @@ function handleBarcodeSaveLabel(form) {
   if (!item || !Number.isInteger(packIdx) || packIdx < 0 || packIdx >= item.packQtys.length) return;
 
   const noDo = (form.querySelector('[name="no_do"]')?.value || '').trim();
-  const description = (form.querySelector('[name="description"]')?.value || '').trim();
+  const description = sanitizeBarcodeDescription(form.querySelector('[name="description"]')?.value);
   const rawSeq = (form.querySelector('[name="seq"]')?.value || '').trim();
   const parsedQty = parseFlexibleNumber(form.querySelector('[name="qty"]')?.value);
   if (!noDo || !description || parsedQty === null || parsedQty < 0) {

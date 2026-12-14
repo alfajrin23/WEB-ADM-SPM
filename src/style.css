@@ -1035,6 +1035,7 @@ body[data-tab="supplier"] .summary-grid { grid-template-columns: repeat(5, minma
   font-weight: 400;
   overflow-wrap: anywhere;
   word-break: break-word;
+  white-space: pre-wrap;
   overflow: hidden;
   text-align: center;
 }
@@ -1064,7 +1065,7 @@ body[data-tab="supplier"] .summary-grid { grid-template-columns: repeat(5, minma
   padding: 12px 14px; border: 1px solid #e6e2d8; border-radius: 14px; background: #f8f6f0;
 }
 .bc-modal-item-meta > div:first-child { display: grid; gap: 3px; }
-.bc-modal-item-meta strong { color: var(--ink); font-size: .86rem; }
+.bc-modal-item-meta strong { color: var(--ink); font-size: .86rem; white-space: pre-wrap; }
 .bc-modal-item-meta small { color: #677680; font-size: .7rem; }
 .bc-modal-sum {
   padding: 6px 11px; border: 1px solid; border-radius: 999px; font-size: .72rem; font-weight: 700;
