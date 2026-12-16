@@ -21,6 +21,7 @@ import {
   createInitialBarcodeState,
   downloadBarcodeExcel,
   downloadBarcodePdf,
+  downloadBarcodeSerialExcel,
   expandBarcodeLabels,
   formatQtyToken,
   formatSeq3,
@@ -34,6 +35,7 @@ import {
   renderBarcodeLabelModalBody,
   renderBarcodePackModalBody,
   renderBarcodePreviewContent,
+  renderBarcodeSerialPreview,
   renderBarcodeStandardsModalBody,
   renderBarcodeSummaryCards,
   sanitizeBarcodeDescription,
@@ -1587,6 +1589,8 @@ function scheduleBarcodePreviewRefresh() {
   state.barcodePreviewTimer = setTimeout(() => {
     const host = document.querySelector('[data-bc-preview]');
     if (host) host.innerHTML = renderBarcodePreviewContent(state.barcode);
+    const serialHost = document.querySelector('[data-bc-serial-preview]');
+    if (serialHost) serialHost.innerHTML = renderBarcodeSerialPreview(state.barcode.items);
   }, 85);
 }
 
@@ -1676,7 +1680,7 @@ function handleBarcodeInlineInput(target) {
   if (summaryHost) summaryHost.innerHTML = renderBarcodeSummaryCards(state.barcode.items);
 
   const hasLabels = expandBarcodeLabels(state.barcode.items).length > 0;
-  document.querySelectorAll('[data-act="bc-export-pdf"], [data-act="bc-export-xlsx"], [data-act="bc-print"]').forEach((btn) => {
+  document.querySelectorAll('[data-act="bc-export-pdf"], [data-act="bc-export-xlsx"], [data-act="bc-export-serial-xlsx"], [data-act="bc-print"]').forEach((btn) => {
     btn.disabled = !hasLabels || Boolean(state.barcode.exporting);
   });
 
@@ -2085,15 +2089,21 @@ async function handleBarcodeClick(action, button) {
     return;
   }
 
-  if (action === 'bc-export-pdf' || action === 'bc-export-xlsx') {
+  if (action === 'bc-export-pdf' || action === 'bc-export-xlsx' || action === 'bc-export-serial-xlsx') {
     if (bc.exporting) return;
-    const isPdf = action === 'bc-export-pdf';
-    bc.exporting = isPdf ? 'pdf' : 'xlsx';
+    const mode = action === 'bc-export-pdf' ? 'pdf' : action === 'bc-export-serial-xlsx' ? 'serial-xlsx' : 'xlsx';
+    bc.exporting = mode;
     render();
     try {
-      if (isPdf) await downloadBarcodePdf(bc.items);
+      if (mode === 'pdf') await downloadBarcodePdf(bc.items);
+      else if (mode === 'serial-xlsx') await downloadBarcodeSerialExcel(bc.items);
       else await downloadBarcodeExcel(bc.items);
-      toast(`File ${isPdf ? 'PDF' : 'Excel (.xlsx)'} template A4 3×9 berhasil diunduh.`);
+      const labelMsg = mode === 'pdf'
+        ? 'File PDF template A4 3×9'
+        : mode === 'serial-xlsx'
+          ? 'File Excel List Seri Barcode (.xlsx)'
+          : 'File Excel (.xlsx) template A4 3×9';
+      toast(`${labelMsg} berhasil diunduh.`);
     } catch (error) {
       toast(friendlyError(error), 'error');
     } finally {

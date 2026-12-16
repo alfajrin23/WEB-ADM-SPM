@@ -955,6 +955,34 @@ export function buildBarcodeFilename(items = [], ext = 'pdf') {
   return `BARCODE_${doSlug}_${stamp}.${ext}`;
 }
 
+export function buildBarcodeSerialFilename(items = []) {
+  const dos = [...new Set(items.map((item) => String(item.noDo || '').trim()).filter(Boolean))];
+  const doSlug = dos.length === 1
+    ? `DO-${dos[0].replace(/[^A-Za-z0-9_-]+/g, '')}`
+    : dos.length > 1
+      ? `DO-${dos[0].replace(/[^A-Za-z0-9_-]+/g, '')}-dkk`
+      : 'DELIVERY';
+  const now = new Date();
+  const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+  return `LIST_SERI_BARCODE_${doSlug}_${stamp}.xlsx`;
+}
+
+/**
+ * Build flat serial list rows directly referencing expanded barcode labels:
+ * [DONUMBER, PARTNAME, PARTSERIAL, QTY]
+ */
+export function buildBarcodeSerialRows(items = []) {
+  return expandBarcodeLabels(items).map((label) => ({
+    doNumber: label.noDo,
+    partName: label.description,
+    partSerial: label.seq,
+    qty: label.qty,
+    qtyText: label.qtyText,
+    isRemainder: label.isRemainder,
+    hasOverride: label.hasOverride,
+  }));
+}
+
 /**
  * Wrap label text cleanly inside `maxWidth` mm in jsPDF.
  * Shrinks font gradually (7.4pt -> 5.2pt) if a long token or >4 lines would overflow vertically.
@@ -1207,6 +1235,122 @@ export async function downloadBarcodeExcel(items = []) {
   triggerBlobDownload(blob, buildBarcodeFilename(items, 'xlsx'));
 }
 
+/**
+ * Build List Seri Barcode Excel workbook (.xlsx) matching exact customer upload template:
+ * - Single worksheet named 'Sheet (2)'
+ * - Exact 4 columns: DONUMBER | PARTNAME | PARTSERIAL | QTY
+ * - Row 1 header fill #00B0F0, data rows fill #FFFFFF, thin black borders all around
+ * - Row height 20.25pt, Calibri 11pt centered vertically & horizontally
+ * - PARTSERIAL kept as 3-digit string ('001') with number format '000'
+ * - Preserves consecutive spaces in PARTNAME verbatim
+ */
+export async function buildBarcodeSerialExcelBuffer(items = []) {
+  const rows = buildBarcodeSerialRows(items);
+  if (!rows.length) throw new Error('Belum ada data barcode untuk diekspor ke List Seri.');
+
+  const imported = await import('exceljs');
+  const ExcelJS = imported.default || imported;
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'CV Surya Pratama Mandiri';
+  workbook.title = 'List Seri Barcode';
+  workbook.created = new Date();
+  workbook.modified = new Date();
+
+  const maxPartLen = rows.reduce((max, row) => Math.max(max, String(row.partName || '').length), 0);
+  const maxDoLen = rows.reduce((max, row) => Math.max(max, String(row.doNumber || '').length), 0);
+
+  const sheet = workbook.addWorksheet('Sheet (2)', {
+    views: [{ showGridLines: true }],
+    properties: { defaultRowHeight: 15 },
+    pageSetup: {
+      paperSize: 9, // A4
+      orientation: 'portrait',
+      printArea: `A1:D${rows.length + 1}`,
+      margins: {
+        left: 0.7,
+        right: 0.7,
+        top: 0.75,
+        bottom: 0.75,
+        header: 0.3,
+        footer: 0.3,
+      },
+    },
+  });
+
+  sheet.columns = [
+    { key: 'doNumber', width: Math.max(17.5703125, maxDoLen > 14 ? maxDoLen + 3 : 17.5703125) },
+    { key: 'partName', width: Math.max(29.140625, maxPartLen > 30 ? maxPartLen + 3 : 29.140625) },
+    { key: 'partSerial', width: 14.42578125 },
+    { key: 'qty', width: 9.14 },
+  ];
+
+  const thinBlack = { style: 'thin', color: { argb: 'FF000000' } };
+  const cellBorder = { top: thinBlack, left: thinBlack, bottom: thinBlack, right: thinBlack };
+  const cellFont = { name: 'Calibri', size: 11, bold: false, color: { argb: 'FF000000' } };
+  const cellAlign = { horizontal: 'center', vertical: 'middle' };
+  const headerFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF00B0F0' } };
+  const dataFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+
+  const headers = ['DONUMBER', 'PARTNAME', 'PARTSERIAL', 'QTY'];
+  const headerRow = sheet.getRow(1);
+  headerRow.height = 20.25;
+  headers.forEach((label, idx) => {
+    const cell = headerRow.getCell(idx + 1);
+    cell.value = label;
+    cell.font = cellFont;
+    cell.fill = headerFill;
+    cell.border = { ...cellBorder };
+    cell.alignment = cellAlign;
+  });
+
+  rows.forEach((entry, idx) => {
+    const excelRow = sheet.getRow(idx + 2);
+    excelRow.height = 20.25;
+
+    const doText = String(entry.doNumber || '').trim();
+    const doVal = /^[1-9]\d{0,14}$/.test(doText) ? Number(doText) : doText;
+
+    const cDo = excelRow.getCell(1);
+    cDo.value = doVal;
+    cDo.font = cellFont;
+    cDo.fill = dataFill;
+    cDo.border = { ...cellBorder };
+    cDo.alignment = cellAlign;
+
+    const cPart = excelRow.getCell(2);
+    cPart.value = entry.partName;
+    cPart.font = cellFont;
+    cPart.fill = dataFill;
+    cPart.border = { ...cellBorder };
+    cPart.alignment = cellAlign;
+
+    const cSerial = excelRow.getCell(3);
+    cSerial.value = String(entry.partSerial || '');
+    cSerial.numFmt = '000';
+    cSerial.font = cellFont;
+    cSerial.fill = dataFill;
+    cSerial.border = { ...cellBorder };
+    cSerial.alignment = cellAlign;
+
+    const cQty = excelRow.getCell(4);
+    cQty.value = Number(entry.qty) || 0;
+    cQty.font = cellFont;
+    cQty.fill = dataFill;
+    cQty.border = { ...cellBorder };
+    cQty.alignment = cellAlign;
+  });
+
+  return workbook.xlsx.writeBuffer();
+}
+
+export async function downloadBarcodeSerialExcel(items = []) {
+  const buffer = await buildBarcodeSerialExcelBuffer(items);
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  triggerBlobDownload(blob, buildBarcodeSerialFilename(items));
+}
+
 export function createInitialBarcodeState() {
   const customStandards = loadCustomStandards();
   const draft = loadBarcodeDraft(customStandards);
@@ -1422,6 +1566,42 @@ export function renderBarcodePreviewContent(bc) {
   return `${pageButtons}<div class="bc-pages-stage bc-zoom-${esc(bc.previewZoom || '85')}">${renderedPages}</div>`;
 }
 
+export function renderBarcodeSerialPreview(items = []) {
+  const rows = buildBarcodeSerialRows(items);
+  if (!rows.length) {
+    return `<div class="preview-empty bc-table-empty">${icon('file', 22)}<span>Belum ada list seri barcode. Buat barcode di langkah 01 agar dokumen <strong>List Seri Barcode</strong> terisi otomatis.</span></div>`;
+  }
+
+  const totalQty = roundQty(rows.reduce((sum, r) => sum + (Number(r.qty) || 0), 0));
+  const uniqueDos = [...new Set(rows.map((r) => r.doNumber).filter(Boolean))];
+
+  return `
+    <div class="bc-serial-meta">
+      <span><strong>${integer(rows.length)}</strong> baris seri · Total <strong>${integer(totalQty)}</strong> Pcs${uniqueDos.length ? ` · DO ${esc(uniqueDos.join(', '))}` : ''}</span>
+      <span>Template Excel: <code>Sheet (2)</code> · Kolom <code>DONUMBER</code>, <code>PARTNAME</code>, <code>PARTSERIAL</code>, <code>QTY</code></span>
+    </div>
+    <div class="table-wrap bc-serial-wrap" tabindex="0" role="region" aria-labelledby="bc-serial-title">
+      <table class="bc-serial-table">
+        <thead>
+          <tr>
+            <th scope="col">DONUMBER</th>
+            <th scope="col">PARTNAME</th>
+            <th scope="col">PARTSERIAL</th>
+            <th scope="col">QTY</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((row) => `<tr class="${row.isRemainder ? 'bc-serial-remainder' : ''}">
+            <th scope="row" class="mono">${esc(row.doNumber)}</th>
+            <td data-label="PARTNAME" class="bc-serial-partname">${esc(row.partName)}</td>
+            <td data-label="PARTSERIAL" class="mono">${esc(row.partSerial)}</td>
+            <td data-label="QTY" class="mono">${esc(row.qtyText)}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>`;
+}
+
 export function renderBarcodePage(state) {
   const bc = state.barcode;
   const labels = expandBarcodeLabels(bc.items);
@@ -1434,14 +1614,17 @@ export function renderBarcodePage(state) {
     <button class="button secondary" type="button" data-act="bc-open-standards" title="Kelola standar qty per ikat">
       ${icon('package', 16)}<span>Standar ikat (${integer(standardsCount)})</span>
     </button>
-    <button class="button secondary" type="button" data-act="bc-export-xlsx" ${!hasLabels || bc.exporting ? 'disabled' : ''}>
-      ${icon('download', 16)}<span>${bc.exporting === 'xlsx' ? 'Menyusun Excel…' : 'Export Excel'}</span>
+    <button class="button secondary" type="button" data-act="bc-export-serial-xlsx" ${!hasLabels || bc.exporting ? 'disabled' : ''} title="Export dokumen List Seri Barcode (.xlsx)">
+      ${icon('download', 16)}<span>${bc.exporting === 'serial-xlsx' ? 'Menyusun List Seri…' : 'List Seri (Excel)'}</span>
+    </button>
+    <button class="button secondary" type="button" data-act="bc-export-xlsx" ${!hasLabels || bc.exporting ? 'disabled' : ''} title="Export lembar QR Barcode 3×9 (.xlsx)">
+      ${icon('download', 16)}<span>${bc.exporting === 'xlsx' ? 'Menyusun Excel…' : 'Barcode Excel'}</span>
     </button>
     <button class="button secondary" type="button" data-act="bc-print" ${!hasLabels ? 'disabled' : ''}>
       ${icon('printer', 16)}<span>Cetak A4</span>
     </button>
     <button class="button primary" type="button" data-act="bc-export-pdf" ${!hasLabels || bc.exporting ? 'disabled' : ''}>
-      ${icon('file', 16)}<span>${bc.exporting === 'pdf' ? 'Menyusun PDF…' : 'Export PDF'}</span>
+      ${icon('file', 16)}<span>${bc.exporting === 'pdf' ? 'Menyusun PDF…' : 'Barcode PDF'}</span>
     </button>`;
 
   const noticeHtml = bc.parseNotice
@@ -1594,6 +1777,22 @@ export function renderBarcodePage(state) {
         </div>
       </div>
       <div class="bc-preview-host" data-bc-preview>${renderBarcodePreviewContent(bc)}</div>
+    </section>
+
+    <section class="panel bc-serial-panel bc-screen-chrome" aria-labelledby="bc-serial-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">04 · DOKUMEN LIST SERI BARCODE (OTOMATIS)</p>
+          <h2 id="bc-serial-title">List Seri Barcode (Excel)</h2>
+          <p>Dokumen kedua yang otomatis merefer dari seluruh label barcode di atas (format 4 kolom <code>DONUMBER</code>, <code>PARTNAME</code>, <code>PARTSERIAL</code>, <code>QTY</code>). Hanya diekspor ke <strong>Excel (.xlsx)</strong> sesuai template.</p>
+        </div>
+        <div class="heading-actions">
+          <button class="button primary" type="button" data-act="bc-export-serial-xlsx" ${!hasLabels || bc.exporting ? 'disabled' : ''}>
+            ${icon('download', 16)}<span>${bc.exporting === 'serial-xlsx' ? 'Menyusun List Seri…' : 'Export List Seri (.xlsx)'}</span>
+          </button>
+        </div>
+      </div>
+      <div class="bc-serial-host" data-bc-serial-preview>${renderBarcodeSerialPreview(bc.items)}</div>
     </section>`;
 }
 

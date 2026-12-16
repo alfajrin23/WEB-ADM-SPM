@@ -893,7 +893,7 @@ body[data-tab="supplier"] .summary-grid { grid-template-columns: repeat(5, minma
 .bc-warn-details ul { margin: 5px 0 0; padding-left: 18px; display: grid; gap: 2px; }
 .bc-inline-alert { margin-bottom: 13px; }
 .bc-unit { font-size: .68em; font-weight: 600; color: var(--muted); }
-.bc-input-panel code, .bc-preview-panel code, .bc-modal-tools code {
+.bc-input-panel code, .bc-preview-panel code, .bc-serial-panel code, .bc-modal-tools code {
   padding: 1px 5px; border-radius: 5px; background: #f1eee6; color: var(--navy);
   font: 600 .92em 'DM Mono', monospace;
 }
@@ -1058,6 +1058,100 @@ body[data-tab="supplier"] .summary-grid { grid-template-columns: repeat(5, minma
   object-fit: contain;
 }
 .bc-empty-preview { padding: 40px 20px; }
+
+/* Automatic Barcode Serial List Preview (matches Excel Sheet (2) template) */
+.bc-serial-meta {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  margin-bottom: 10px; padding: 8px 12px; border: 1px solid #e4e0d7; border-radius: 12px;
+  background: #f9f7f1; color: #54646e; font-size: .72rem;
+}
+.bc-serial-meta strong { color: var(--navy); }
+.bc-serial-meta code {
+  padding: 1px 5px; border-radius: 5px; background: #ece8de; color: var(--ink); font-size: .68rem;
+}
+.bc-serial-wrap {
+  max-block-size: min(440px, 60vh);
+  border: 1px solid #cfd6dc;
+  border-radius: 12px;
+  background: #ffffff;
+  container-type: inline-size;
+}
+.bc-serial-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: Calibri, 'DM Sans', Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.bc-serial-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+.bc-serial-table thead th {
+  padding: 8px 12px;
+  border-right: 1px solid #2d3740;
+  border-bottom: 1px solid #2d3740;
+  background: #00b0f0;
+  color: #000000;
+  font-size: .76rem;
+  font-weight: 600;
+  letter-spacing: .01em;
+  text-align: center;
+  text-transform: none;
+  white-space: nowrap;
+}
+.bc-serial-table thead th:last-child { border-right: 0; }
+.bc-serial-table tbody th,
+.bc-serial-table tbody td {
+  padding: 7px 12px;
+  border-right: 1px solid #d4d9de;
+  border-bottom: 1px solid #d4d9de;
+  background: #ffffff;
+  color: #000000;
+  font-size: .78rem;
+  font-weight: 400;
+  text-align: center;
+  vertical-align: middle;
+}
+.bc-serial-table tbody td:last-child { border-right: 0; }
+.bc-serial-table tbody tr:last-child th,
+.bc-serial-table tbody tr:last-child td { border-bottom: 0; }
+.bc-serial-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+}
+.bc-serial-table tbody tr:hover th,
+.bc-serial-table tbody tr:hover td { background: #f4f9fd; }
+.bc-serial-table tbody tr.bc-serial-remainder th,
+.bc-serial-table tbody tr.bc-serial-remainder td { background: #fffbf0; }
+.bc-serial-partname { white-space: pre-wrap; }
+
+@container (width < 560px) {
+  .bc-serial-table, .bc-serial-table thead, .bc-serial-table tbody, .bc-serial-table tr, .bc-serial-table th, .bc-serial-table td {
+    display: block; min-width: 0; width: 100%;
+  }
+  .bc-serial-table thead { display: none; }
+  .bc-serial-table tbody { display: grid; gap: 8px; padding: 10px; background: #f8f6f0; }
+  .bc-serial-table tbody tr {
+    border: 1px solid #d4d9de; border-radius: 10px; overflow: hidden; background: #ffffff;
+  }
+  .bc-serial-table tbody th {
+    position: sticky; inset-block-start: 0; z-index: 2; padding: 6px 10px;
+    border-right: 0; border-bottom: 1px solid #2d3740; background: #00b0f0; text-align: left; font-weight: 700;
+  }
+  .bc-serial-table tbody th::before { content: "DONUMBER: "; font-weight: 600; }
+  .bc-serial-table tbody td {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 6px 10px; border-right: 0; text-align: right;
+  }
+  .bc-serial-table tbody td::before {
+    content: attr(data-label); color: #5b6a73; font-size: .66rem; font-weight: 700;
+    letter-spacing: .04em; text-align: left; flex: 0 0 auto;
+  }
+}
 
 /* Pack Editor Modal & Single Label Modal & Standards Modal */
 .bc-modal-item-meta {
