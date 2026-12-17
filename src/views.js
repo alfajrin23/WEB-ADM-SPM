@@ -3,14 +3,20 @@ import {
   inMonth, monthName, normalizeCashflowCategory, orderProgress, rupiah, statusForInvoice, supplierOrderReceivedQuantity,
 } from './helpers.js';
 import { priceSpecs, pricelist } from './pricelist-data.js';
+import {
+  CALCULATOR_PRE_TAX_DIVISOR,
+  calculatorValues,
+  getActiveCalculatorInput,
+  getBelanjaMaxWidthPresets,
+  parseCalculatorNumber,
+} from './calculator.js';
 import { renderReport } from './reports.js';
 import { filterOrders, customerOrderFields, productionOrderFields, supplierOrderFields, groupOrdersByCustomer } from './order-filters.js';
 import { renderBarcodePage } from './barcode.js';
 
+export { calculatorValues };
+
 const money = (value) => rupiah(value);
-const CALCULATOR_PRE_TAX_DIVISOR = 1.1;
-const CALCULATOR_MAX_PAPER_WIDTH = 180;
-const CALCULATOR_MAX_SUSUN = 4;
 const smallButton = (label, action, attrs = '', glyph = 'edit', extra = '') =>
   `<button class="icon-button ${extra}" type="button" data-act="${action}" ${attrs} aria-label="${esc(label)}" title="${esc(label)}">${icon(glyph, 16)}</button>`;
 const actionButton = (label, action, attrs = '', glyph = 'plus', style = 'primary') =>
@@ -634,57 +640,109 @@ function supplierOrders(data, state) {
     <section class="panel supplier-po-detail-panel"><div class="panel-heading"><div><p class="eyebrow">PESANAN BAHAN</p><h2>Daftar PO supplier</h2><p>Rincian qty order, qty diterima, dan sisa penerimaan dari pemasok.</p></div></div>${items.length ? `<details class="supplier-po-details" open><summary>Lihat tabel seluruh item PO (${integer(items.length)})</summary>${tableWrap(`<table class="wide-table"><thead><tr><th>Tanggal / No. PO</th><th>Pemasok</th><th>Customer</th><th>Item</th><th>Qty order dari supplier</th><th>Qty diterima oleh kita</th><th>Sisa belum diterima</th><th>Harga/unit</th><th>Nilai diterima</th><th>PPN diterima</th><th>Total diterima + PPN</th><th>Aksi</th></tr></thead><tbody>${lines}<tr class="total-row"><td colspan="4">Total seluruh PO</td><td class="numeric">${integer(totals.ordered)}</td><td class="numeric">${integer(totals.received)}</td><td class="numeric">${integer(totals.remaining)}</td><td></td><td class="numeric">${money(totals.receivedValue)}</td><td class="numeric">${money(totals.receivedTax)}</td><td class="numeric">${money(totals.receivedTotal)}</td><td></td></tr></tbody></table>`)}</details>` : emptyState('Belum ada PO supplier', 'Buat PO bahan untuk mulai mencatat pemasok, customer, dan jumlah bahan.', 'new-po', 'Buat PO supplier', 'package')}</section>`;
 }
 
-export function calculatorValues(calc) {
-  const row = pricelist.find((item) => String(item[0]) === String(calc.substance)) || pricelist[0];
-  const priceIndex = priceSpecs.indexOf(calc.spec);
-  const unit = row?.[2]?.[priceIndex];
-  const p = Number(calc.panjang) || 0;
-  const l = Number(calc.lebar) || 0;
-  const t = Number(calc.tinggi) || 0;
-  const pxl = (p + l) * 2 + 4;
-  const nl = l + 0.6 + t;
-  const paperWidthFor = (width) => {
-    const widthWithEdgeAllowance = width + 2;
-    return Math.max(100, Math.ceil((widthWithEdgeAllowance - 1e-9) / 5) * 5);
-  };
-  let susun = 0;
-  if (nl > 0) {
-    for (let candidate = CALCULATOR_MAX_SUSUN; candidate >= 1; candidate -= 1) {
-      if (paperWidthFor(nl * candidate) <= CALCULATOR_MAX_PAPER_WIDTH) {
-        susun = candidate;
-        break;
-      }
-    }
-    // Keep the estimate available when even one susun exceeds the standard roll width.
-    if (susun === 0) susun = 1;
+function calculatorWarningText(values, fmt) {
+  if (!values.outsideStandardRange) return '';
+  if (values.maxPaperWidth < 100) {
+    return `Lebar kertas ${fmt(values.paperWidth)} cm melebihi batas maksimal ${fmt(values.maxPaperWidth)} cm. Harga tetap dihitung sebagai estimasi berdasarkan pricelist.`;
   }
-  const raw = nl * susun;
-  const paperWidth = susun ? paperWidthFor(raw) : 0;
-  const valid = susun > 0 && Number.isFinite(unit) && unit > 0
-    && Number.isFinite(pxl) && Number.isFinite(nl) && Number.isFinite(paperWidth);
-  const outsideStandardRange = valid && paperWidth > CALCULATOR_MAX_PAPER_WIDTH;
-  const base = valid ? (paperWidth * pxl * unit / 10000) / susun : 0;
-  const discounted = base + base * (Number(calc.diskon) || 0) / 100;
-  const beforeTax = discounted / CALCULATOR_PRE_TAX_DIVISOR;
-  const sale = beforeTax * (1 + Math.max(0, Number(calc.margin) || 0) / 100);
-  return { unit, pxl, nl, susun, paperWidth, valid, outsideStandardRange, base, discounted, beforeTax, sale };
+  return `Lebar kertas ${fmt(values.paperWidth)} cm berada di luar rentang standar 100–${fmt(values.maxPaperWidth)} cm. Harga tetap dihitung sebagai estimasi berdasarkan pricelist.`;
 }
 
 function calculator(state) {
-  const calc = state.calculator;
-  const { unit, pxl, nl, susun, paperWidth, valid, outsideStandardRange, base, discounted, beforeTax, sale } = calculatorValues(calc);
+  const calcState = state.calculator;
+  const active = getActiveCalculatorInput(calcState);
+  const mode = active.mode;
+  const isBelanja = mode === 'belanja';
+  const values = calculatorValues(calcState);
+  const {
+    unit, nlLabel, pxl, nl, susun, maxPaperWidth, paperWidth, paperWidthPerSusun,
+    validWidth, valid, outsideStandardRange, base, discountedRaw, discounted, beforeTax, sale,
+  } = values;
   const fmt = (value) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(value);
-  const table = calc.showPricelist ? `<section class="panel pricelist-panel"><div class="panel-heading"><div><p class="eyebrow">REFERENSI</p><h2>Pricelist material</h2></div><div class="heading-actions"><span class="tag">${pricelist.length} spec</span><button class="button secondary" type="button" data-act="export" data-kind="pricelist">${icon('download', 16)}<span>Export CSV</span></button></div></div>${tableWrap(`<table><thead><tr><th>No</th><th>Fluting</th><th>Medium</th><th>Liner</th>${priceSpecs.map((spec) => `<th>${esc(spec)}</th>`).join('')}</tr></thead><tbody>${pricelist.map((item) => `<tr><td>${item[0]}</td>${item[1].map((label) => `<td>${esc(label)}</td>`).join('')}${item[2].map((value) => `<td class="numeric">${integer(value)}</td>`).join('')}</tr>`).join('')}</tbody></table>`)}</section>` : '';
-  return `${pageHead('ALAT KERJA', 'Kalkulator pricelist', 'Hitung harga karton dari substance, spec material, ukuran, diskon, dan margin.')}
-    <section class="calculator-layout"><article class="panel calculator-panel"><div class="panel-heading"><div><p class="eyebrow">01 · BAHAN</p><h2>Spesifikasi material</h2></div><span class="calc-step">1 / 3</span></div>
-      <div class="form-grid"><label class="field field-wide"><span>Substance</span><select data-calc="substance">${pricelist.map((item) => `<option value="${item[0]}" ${String(item[0]) === String(calc.substance) ? 'selected' : ''}>${esc(item[1].map((part) => part.replace(/\s+/g, '')).join(' / '))}</option>`).join('')}</select></label><label class="field"><span>Spec material</span><select data-calc="spec">${priceSpecs.map((spec) => `<option ${spec === calc.spec ? 'selected' : ''}>${esc(spec)}</option>`).join('')}</select></label><div class="field output-field"><span>Harga pricelist</span><strong data-calc-output="price-list">${integer(unit || 0)}</strong><small>Per kombinasi substance & spec</small></div></div>
-      <div class="panel-divider"></div><div class="panel-heading"><div><p class="eyebrow">02 · UKURAN</p><h2>Ukuran karton</h2></div><span class="calc-step">cm</span></div>
-      <div class="form-grid three-col">${[['panjang', 'Panjang'], ['lebar', 'Lebar'], ['tinggi', 'Tinggi']].map(([key, label]) => `<label class="field"><span>${label}</span><div class="input-unit"><input type="number" min="0" step="0.1" data-calc="${key}" value="${esc(calc[key])}"><b>cm</b></div></label>`).join('')}</div>
-      <div class="calc-derived"><div><small>P × L</small><strong data-calc-output="pxl">${fmt(pxl)} cm</strong></div><div><small>L + 0,6 + T</small><strong data-calc-output="nl">${fmt(nl)} cm</strong></div><div><small>Lebar kertas</small><strong data-calc-output="paper-width">${valid ? `${fmt(paperWidth)} cm` : 'Tidak tersedia'}</strong><small>Toleransi 1 cm tiap sisi</small></div><div><small>Susun</small><strong data-calc-output="susun">${susun ? `${susun}×` : '—'}</strong><small>Nilai terbesar, batas 180 cm</small></div></div>
-      <div class="panel-divider"></div><div class="panel-heading"><div><p class="eyebrow">03 · HARGA JUAL</p><h2>Perhitungan harga</h2></div><span class="calc-step">otomatis</span></div>
-      <div class="form-grid three-col"><div class="field output-field"><span>Harga dasar</span><strong data-calc-output="base">${valid ? money(base) : '—'}</strong><small>(Lebar kertas × P×L × pricelist ÷ 10.000) ÷ susun</small></div><label class="field"><span>Diskon</span><div class="input-unit"><input type="number" step="0.1" data-calc="diskon" value="${esc(calc.diskon)}"><b>%</b></div><small>Persentase dari harga nasional: 10% menaikkan, -10% menurunkan harga.</small></label><div class="field output-field"><span>Harga setelah penyesuaian</span><strong data-calc-output="adjusted">${valid ? money(discounted) : '—'}</strong></div><div class="field output-field"><span>Harga sebelum PPN</span><strong data-calc-output="before-tax">${valid ? money(beforeTax) : '—'}</strong><small>Harga setelah penyesuaian ÷ ${CALCULATOR_PRE_TAX_DIVISOR.toLocaleString('id-ID')}.</small></div><label class="field"><span>Margin</span><div class="input-unit"><input type="number" min="0" step="0.1" data-calc="margin" value="${esc(calc.margin)}"><b>%</b></div></label><div class="field sale-price"><span>Harga jual</span><strong data-calc-output="sale">${valid ? money(sale) : '—'}</strong><small>Harga sebelum PPN + margin</small></div></div>
-      <div class="calculator-actions"><button class="button secondary" type="button" data-act="calculator-reset">${icon('refresh', 16)}<span>Reset contoh</span></button><button class="button secondary" type="button" data-act="toggle-pricelist">${icon('package', 16)}<span>${calc.showPricelist ? 'Sembunyikan' : 'Lihat'} pricelist</span></button>${state.calculatorTarget !== null ? `<button class="button primary" type="button" data-act="use-price" data-price="${valid ? Math.round(sale) : 0}" ${valid ? '' : 'disabled'}>${icon('check', 16)}<span>Gunakan harga ini</span></button>` : ''}</div>
-      <div class="notice notice-warn" data-calc-warning ${outsideStandardRange ? '' : 'hidden'}>${icon('alert', 16)}<span>Lebar kertas ${fmt(paperWidth)} cm berada di luar rentang standar 100–180 cm. Harga tetap dihitung sebagai estimasi berdasarkan pricelist.</span></div>
+  const presets = getBelanjaMaxWidthPresets(calcState.customMaxWidths);
+  const activeMaxWidth = parseCalculatorNumber(active.maxPaperWidth);
+  const usePriceValue = valid ? Math.round(isBelanja ? beforeTax : sale) : 0;
+
+  const modeTabs = `
+    <div class="calc-mode-bar">
+      <div class="calc-mode-tabs" role="tablist" focusgroup="tablist nomemory" aria-label="Pilih jenis kalkulator">
+        <button type="button" role="tab" id="calc-tab-jual" class="calc-mode-tab" data-act="calc-mode" data-mode="jual" aria-selected="${!isBelanja ? 'true' : 'false'}" tabindex="${!isBelanja ? '0' : '-1'}" ${!isBelanja ? 'focusgroupstart' : ''}>
+          <strong>Kalkulator Jual</strong>
+          <small>P, L, T · Margin &amp; harga jual</small>
+        </button>
+        <button type="button" role="tab" id="calc-tab-belanja" class="calc-mode-tab" data-act="calc-mode" data-mode="belanja" aria-selected="${isBelanja ? 'true' : 'false'}" tabindex="${isBelanja ? '0' : '-1'}" ${isBelanja ? 'focusgroupstart' : ''}>
+          <strong>Kalkulator Belanja</strong>
+          <small>P &amp; L · Batas kertas fleksibel · Sampai sebelum PPN</small>
+        </button>
+      </div>
+    </div>`;
+
+  const sizeSection = isBelanja
+    ? `<div class="panel-heading"><div><p class="eyebrow">02 · UKURAN</p><h2>Ukuran sheet &amp; batas susun</h2></div><span class="calc-step">cm</span></div>
+      <div class="form-grid two-col">${[['panjang', 'Panjang'], ['lebar', 'Lebar']].map(([key, label]) => `<label class="field" for="calc-${key}"><span>${label}</span><div class="input-unit"><input id="calc-${key}" name="${key}" type="number" inputmode="decimal" min="0" step="0.1" data-calc="${key}" value="${esc(active[key])}"><b>cm</b></div></label>`).join('')}</div>
+      <div class="calc-limit-box">
+        <div class="calc-limit-head">
+          <div>
+            <strong>Batas maksimal lebar kertas (susun)</strong>
+            <small>Pilih batas standar 180 / 220 cm, ketik nilai sendiri, atau simpan sebagai pilihan baru.</small>
+          </div>
+        </div>
+        <div class="calc-limit-presets" role="group" aria-label="Pilihan batas lebar kertas">
+          ${presets.map(({ value, isDefault }) => {
+            const isActive = Number.isFinite(activeMaxWidth) && Math.abs(activeMaxWidth - value) < 1e-6;
+            if (isDefault) {
+              return `<button type="button" class="calc-limit-chip ${isActive ? 'active' : ''}" aria-pressed="${isActive ? 'true' : 'false'}" data-act="calc-set-max-width" data-width="${value}">${fmt(value)} cm</button>`;
+            }
+            return `<span class="calc-limit-chip-group ${isActive ? 'active' : ''}"><button type="button" class="calc-limit-chip-select" aria-pressed="${isActive ? 'true' : 'false'}" data-act="calc-set-max-width" data-width="${value}">${fmt(value)} cm</button><button type="button" class="calc-limit-chip-remove" data-act="calc-remove-max-width" data-width="${value}" aria-label="Hapus batas ${fmt(value)} cm" title="Hapus pilihan">${icon('close', 12)}</button></span>`;
+          }).join('')}
+        </div>
+        <div class="calc-limit-custom">
+          <label class="field calc-limit-input-field" for="calc-maxPaperWidth"><span>Nilai batas aktif / custom</span><div class="input-unit"><input id="calc-maxPaperWidth" name="maxPaperWidth" type="number" inputmode="decimal" min="1" step="5" data-calc="maxPaperWidth" value="${esc(active.maxPaperWidth)}" placeholder="Contoh: 220"><b>cm</b></div></label>
+          <button type="button" class="button secondary calc-limit-save" data-act="calc-add-max-width">${icon('plus', 15)}<span>Simpan pilihan</span></button>
+        </div>
+      </div>
+      <div class="calc-derived">
+        <div><small data-calc-label="nl">${esc(nlLabel)}</small><strong data-calc-output="nl">${validWidth ? `${fmt(nl)} cm` : '—'}</strong></div>
+        <div><small>Lebar kertas</small><strong data-calc-output="paper-width">${validWidth ? `${fmt(paperWidth)} cm` : 'Tidak tersedia'}</strong><small>Toleransi 1 cm tiap sisi</small></div>
+        <div><small>Susun</small><strong data-calc-output="susun">${validWidth && susun ? `${susun}×` : '—'}</strong><small data-calc-label="susun-limit">${maxPaperWidth > 0 ? `Nilai terbesar, batas ${fmt(maxPaperWidth)} cm` : 'Isi batas lebar kertas'}</small></div>
+        <div><small>Lebar kertas / susun</small><strong data-calc-output="paper-width-per-susun">${validWidth ? `${fmt(paperWidthPerSusun)} cm` : '—'}</strong><small>Lebar kertas dibagi susun</small></div>
+      </div>`
+    : `<div class="panel-heading"><div><p class="eyebrow">02 · UKURAN</p><h2>Ukuran karton</h2></div><span class="calc-step">cm</span></div>
+      <div class="form-grid three-col">${[['panjang', 'Panjang'], ['lebar', 'Lebar'], ['tinggi', 'Tinggi']].map(([key, label]) => `<label class="field" for="calc-${key}"><span>${label}</span><div class="input-unit"><input id="calc-${key}" name="${key}" type="number" inputmode="decimal" min="0" step="0.1" data-calc="${key}" value="${esc(active[key])}"><b>cm</b></div></label>`).join('')}</div>
+      <div class="calc-derived">
+        <div><small>P × L</small><strong data-calc-output="pxl">${fmt(pxl)} cm</strong></div>
+        <div><small data-calc-label="nl">${esc(nlLabel)}</small><strong data-calc-output="nl">${fmt(nl)} cm</strong></div>
+        <div><small>Lebar kertas</small><strong data-calc-output="paper-width">${validWidth ? `${fmt(paperWidth)} cm` : 'Tidak tersedia'}</strong><small>Toleransi 1 cm tiap sisi</small></div>
+        <div><small>Susun</small><strong data-calc-output="susun">${susun ? `${susun}×` : '—'}</strong><small data-calc-label="susun-limit">Nilai terbesar, batas ${fmt(maxPaperWidth)} cm</small></div>
+      </div>`;
+
+  const pricingSection = isBelanja
+    ? `<div class="panel-heading"><div><p class="eyebrow">03 · HARGA BELANJA</p><h2>Perhitungan harga belanja</h2></div><span class="calc-step">otomatis</span></div>
+      <div class="form-grid two-col calc-belanja-pricing">
+        <div class="field output-field"><span>Harga dasar</span><strong data-calc-output="base">${valid ? money(base) : '—'}</strong><small>(Lebar kertas ÷ susun) × Panjang × pricelist ÷ 10.000</small></div>
+        <label class="field" for="calc-diskon"><span>Diskon</span><div class="input-unit"><input id="calc-diskon" name="diskon" type="number" inputmode="decimal" step="0.1" data-calc="diskon" value="${esc(active.diskon)}"><b>%</b></div><small>Persentase dari harga nasional: 10% menaikkan, -10% menurunkan harga.</small></label>
+        <div class="field output-field"><span>Harga setelah penyesuaian</span><strong data-calc-output="adjusted">${valid ? money(discounted) : '—'}</strong><small data-calc-output="adjusted-note">${valid ? `Sebelum pembulatan: ${money(discountedRaw)} · ≤ 50 ke bawah, > 50 ke atas` : 'Pembulatan ratusan: ≤ 50 ke bawah, > 50 ke atas'}</small></div>
+        <div class="field sale-price"><span>Harga sebelum PPN</span><strong data-calc-output="before-tax">${valid ? money(beforeTax) : '—'}</strong><small>Harga setelah penyesuaian ÷ ${CALCULATOR_PRE_TAX_DIVISOR.toLocaleString('id-ID')}.</small></div>
+      </div>`
+    : `<div class="panel-heading"><div><p class="eyebrow">03 · HARGA JUAL</p><h2>Perhitungan harga jual</h2></div><span class="calc-step">otomatis</span></div>
+      <div class="form-grid three-col">
+        <div class="field output-field"><span>Harga dasar</span><strong data-calc-output="base">${valid ? money(base) : '—'}</strong><small>(Lebar kertas × P×L × pricelist ÷ 10.000) ÷ susun</small></div>
+        <label class="field" for="calc-diskon"><span>Diskon</span><div class="input-unit"><input id="calc-diskon" name="diskon" type="number" inputmode="decimal" step="0.1" data-calc="diskon" value="${esc(active.diskon)}"><b>%</b></div><small>Persentase dari harga nasional: 10% menaikkan, -10% menurunkan harga.</small></label>
+        <div class="field output-field"><span>Harga setelah penyesuaian</span><strong data-calc-output="adjusted">${valid ? money(discounted) : '—'}</strong></div>
+        <div class="field output-field"><span>Harga sebelum PPN</span><strong data-calc-output="before-tax">${valid ? money(beforeTax) : '—'}</strong><small>Harga setelah penyesuaian ÷ ${CALCULATOR_PRE_TAX_DIVISOR.toLocaleString('id-ID')}.</small></div>
+        <label class="field" for="calc-margin"><span>Margin</span><div class="input-unit"><input id="calc-margin" name="margin" type="number" inputmode="decimal" min="0" step="0.1" data-calc="margin" value="${esc(active.margin)}"><b>%</b></div></label>
+        <div class="field sale-price"><span>Harga jual</span><strong data-calc-output="sale">${valid ? money(sale) : '—'}</strong><small>Harga sebelum PPN + margin</small></div>
+      </div>`;
+
+  const table = calcState.showPricelist ? `<section class="panel pricelist-panel"><div class="panel-heading"><div><p class="eyebrow">REFERENSI</p><h2>Pricelist material</h2></div><div class="heading-actions"><span class="tag">${pricelist.length} spec</span><button class="button secondary" type="button" data-act="export" data-kind="pricelist">${icon('download', 16)}<span>Export CSV</span></button></div></div>${tableWrap(`<table><thead><tr><th>No</th><th>Fluting</th><th>Medium</th><th>Liner</th>${priceSpecs.map((spec) => `<th>${esc(spec)}</th>`).join('')}</tr></thead><tbody>${pricelist.map((item) => `<tr><td>${item[0]}</td>${item[1].map((label) => `<td>${esc(label)}</td>`).join('')}${item[2].map((value) => `<td class="numeric">${integer(value)}</td>`).join('')}</tr>`).join('')}</tbody></table>`)}</section>` : '';
+
+  return `${pageHead('ALAT KERJA', 'Kalkulator pricelist', 'Gunakan Kalkulator Jual untuk estimasi harga jual karton box atau Kalkulator Belanja untuk estimasi pembelian bahan sheet.')}
+    <section class="calculator-layout">${modeTabs}<article class="panel calculator-panel" role="tabpanel" aria-labelledby="calc-tab-${mode}" data-calc-panel="${mode}"><div class="panel-heading"><div><p class="eyebrow">01 · BAHAN</p><h2>Spesifikasi material</h2></div><span class="calc-step">1 / 3</span></div>
+      <div class="form-grid"><label class="field field-wide" for="calc-substance"><span>Substance</span><select id="calc-substance" name="substance" data-calc="substance">${pricelist.map((item) => `<option value="${item[0]}" ${String(item[0]) === String(active.substance) ? 'selected' : ''}>${esc(item[1].map((part) => part.replace(/\s+/g, '')).join(' / '))}</option>`).join('')}</select></label><label class="field" for="calc-spec"><span>Spec material</span><select id="calc-spec" name="spec" data-calc="spec">${priceSpecs.map((spec) => `<option ${spec === active.spec ? 'selected' : ''}>${esc(spec)}</option>`).join('')}</select><small>CF, BF, AF, E/F → +0,4 cm · BC/F, BA/F → +0,6 cm</small></label><div class="field output-field"><span>Harga pricelist</span><strong data-calc-output="price-list">${integer(unit || 0)}</strong><small>Per kombinasi substance &amp; spec</small></div></div>
+      <div class="panel-divider"></div>${sizeSection}
+      <div class="panel-divider"></div>${pricingSection}
+      <div class="calculator-actions"><button class="button secondary" type="button" data-act="calculator-reset">${icon('refresh', 16)}<span>Reset contoh</span></button><button class="button secondary" type="button" data-act="toggle-pricelist">${icon('package', 16)}<span>${calcState.showPricelist ? 'Sembunyikan' : 'Lihat'} pricelist</span></button>${state.calculatorTarget !== null ? `<button class="button primary" type="button" data-act="use-price" data-price="${usePriceValue}" ${valid ? '' : 'disabled'}>${icon('check', 16)}<span>Gunakan harga ini</span></button>` : ''}</div>
+      <div class="notice notice-warn" role="status" aria-live="polite" data-calc-warning ${outsideStandardRange ? '' : 'hidden'}>${icon('alert', 16)}<span>${esc(calculatorWarningText(values, fmt))}</span></div>
     </article></section>${table}`;
 }
 

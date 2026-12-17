@@ -9,6 +9,14 @@ import {
   monthName, orderProgress, rupiah, statusForInvoice, supplierOrderReceivedQuantity, toNumber,
 } from './helpers.js';
 import { calculatorValues, pageTabs, renderPage, renderSignIn } from './views.js';
+import {
+  CALCULATOR_BELANJA_DEFAULT_MAX_WIDTHS,
+  createDefaultBelanjaCalculator,
+  createDefaultJualCalculator,
+  createInitialCalculatorState,
+  parseCalculatorNumber,
+  saveCustomMaxPaperWidths,
+} from './calculator.js';
 import { compareCustomerOrders, filterOrders, productionOrderFields, supplierOrderFields } from './order-filters.js';
 import { downloadReportCsv, isDeprecatedReportCategory, reportCategoryOptions } from './reports.js';
 import { priceSpecs, pricelist } from './pricelist-data.js';
@@ -116,7 +124,7 @@ const state = {
   expandedSupplierCustomers: new Set(),
   importFile: null,
   importPreview: null,
-  calculator: { substance: '3', spec: 'BC/F', panjang: '18', lebar: '18', tinggi: '28.5', diskon: '3', margin: '40', showPricelist: false },
+  calculator: createInitialCalculatorState(),
   calculatorTarget: null,
   barcode: createInitialBarcodeState(),
   barcodePreviewTimer: null,
@@ -1334,9 +1342,75 @@ async function handleClick(event) {
     return;
   }
   if (action === 'calculator-for') {
-    preservePoDraft(); state.calculatorTarget = Number(button.dataset.index); state.modal = null; state.tab = 'kalkulator'; render(); return;
+    preservePoDraft();
+    state.calculatorTarget = Number(button.dataset.index);
+    state.calculator.mode = 'belanja';
+    const targetItem = state.poDraft?.items?.[state.calculatorTarget];
+    if (targetItem?.qlty && priceSpecs.includes(targetItem.qlty)) {
+      state.calculator.belanja.spec = targetItem.qlty;
+    }
+    state.modal = null;
+    state.tab = 'kalkulator';
+    render();
+    return;
   }
-  if (action === 'calculator-reset') { state.calculator = { substance: '3', spec: 'BC/F', panjang: '18', lebar: '18', tinggi: '28.5', diskon: '3', margin: '40', showPricelist: state.calculator.showPricelist }; render(); return; }
+  if (action === 'calc-mode') {
+    const nextMode = button.dataset.mode === 'belanja' ? 'belanja' : 'jual';
+    if (state.calculator.mode !== nextMode) {
+      state.calculator.mode = nextMode;
+      render();
+    }
+    return;
+  }
+  if (action === 'calc-set-max-width') {
+    const width = button.dataset.width;
+    if (width) {
+      state.calculator.belanja.maxPaperWidth = width;
+      const input = document.querySelector('[data-calc="maxPaperWidth"]');
+      if (input) input.value = width;
+      updateCalculatorPreview();
+    }
+    return;
+  }
+  if (action === 'calc-add-max-width') {
+    const parsed = parseCalculatorNumber(state.calculator.belanja.maxPaperWidth);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      toast('Masukkan nilai batas lebar kertas lebih dari 0 cm.', 'error');
+      return;
+    }
+    const rounded = Math.round(parsed * 100) / 100;
+    if (CALCULATOR_BELANJA_DEFAULT_MAX_WIDTHS.includes(rounded)) {
+      toast(`Batas ${rounded} cm sudah tersedia sebagai pilihan standar.`, 'info');
+      return;
+    }
+    if (state.calculator.customMaxWidths.some((value) => Math.abs(value - rounded) < 1e-6)) {
+      toast(`Batas ${rounded} cm sudah ada di daftar pilihan.`, 'info');
+      return;
+    }
+    state.calculator.customMaxWidths = saveCustomMaxPaperWidths([...state.calculator.customMaxWidths, rounded]);
+    state.calculator.belanja.maxPaperWidth = String(rounded);
+    render();
+    toast(`Batas lebar kertas ${rounded} cm ditambahkan ke pilihan.`, 'success');
+    return;
+  }
+  if (action === 'calc-remove-max-width') {
+    const targetWidth = parseCalculatorNumber(button.dataset.width);
+    state.calculator.customMaxWidths = saveCustomMaxPaperWidths(
+      state.calculator.customMaxWidths.filter((value) => Math.abs(value - targetWidth) >= 1e-6),
+    );
+    render();
+    toast(`Pilihan batas ${targetWidth} cm dihapus.`, 'info');
+    return;
+  }
+  if (action === 'calculator-reset') {
+    if (state.calculator.mode === 'belanja') {
+      state.calculator.belanja = createDefaultBelanjaCalculator();
+    } else {
+      state.calculator.jual = createDefaultJualCalculator();
+    }
+    render();
+    return;
+  }
   if (action === 'toggle-pricelist') { state.calculator.showPricelist = !state.calculator.showPricelist; render(); return; }
   if (action === 'use-price') {
     const index = state.calculatorTarget;
@@ -1384,7 +1458,8 @@ function handleInput(event) {
     return;
   }
   if (target.matches('[data-calc]')) {
-    state.calculator[target.dataset.calc] = target.value;
+    const activeMode = state.calculator.mode === 'belanja' ? 'belanja' : 'jual';
+    state.calculator[activeMode][target.dataset.calc] = target.value;
     updateCalculatorPreview();
     return;
   }
@@ -1452,42 +1527,97 @@ async function handleChange(event) {
   if (target.matches('[data-bc-paste-mode]')) { state.barcode.pasteMode = target.value === 'append' ? 'append' : 'replace'; return; }
   if (target.matches('[data-bc-file]')) { await handleBarcodeFileImport(target); return; }
   if (target.matches('[data-calc]')) {
-    state.calculator[target.dataset.calc] = target.value;
+    const activeMode = state.calculator.mode === 'belanja' ? 'belanja' : 'jual';
+    state.calculator[activeMode][target.dataset.calc] = target.value;
     updateCalculatorPreview();
   }
 }
 
+function handleKeydown(event) {
+  const tab = event.target.closest?.('[role="tab"][data-act="calc-mode"]');
+  if (tab) {
+    const modes = ['jual', 'belanja'];
+    const currentIndex = modes.indexOf(tab.dataset.mode === 'belanja' ? 'belanja' : 'jual');
+    let nextIndex = null;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % modes.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + modes.length) % modes.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = modes.length - 1;
+    if (nextIndex !== null) {
+      event.preventDefault();
+      const nextMode = modes[nextIndex];
+      if (state.calculator.mode !== nextMode) {
+        state.calculator.mode = nextMode;
+        render();
+      }
+      document.getElementById(`calc-tab-${nextMode}`)?.focus();
+    }
+  }
+}
+
 function updateCalculatorPreview() {
-  const output = document.querySelector('[data-calc-output="sale"]');
-  if (!output) return;
+  const panel = document.querySelector('[data-calc-panel]');
+  if (!panel) return;
 
   const values = calculatorValues(state.calculator);
+  const isBelanja = values.mode === 'belanja';
   const fmt = (value) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(value);
   const outputs = {
     'price-list': integer(values.unit || 0),
     pxl: `${fmt(values.pxl)} cm`,
-    nl: `${fmt(values.nl)} cm`,
-    susun: values.susun ? `${values.susun}×` : '—',
-    'paper-width': values.valid ? `${fmt(values.paperWidth)} cm` : 'Tidak tersedia',
+    nl: isBelanja ? (values.validWidth ? `${fmt(values.nl)} cm` : '—') : `${fmt(values.nl)} cm`,
+    susun: values.validWidth && values.susun ? `${values.susun}×` : '—',
+    'paper-width': values.validWidth ? `${fmt(values.paperWidth)} cm` : 'Tidak tersedia',
+    'paper-width-per-susun': values.validWidth ? `${fmt(values.paperWidthPerSusun)} cm` : '—',
     base: values.valid ? rupiah(values.base) : '—',
     adjusted: values.valid ? rupiah(values.discounted) : '—',
+    'adjusted-note': values.valid
+      ? `Sebelum pembulatan: ${rupiah(values.discountedRaw)} · ≤ 50 ke bawah, > 50 ke atas`
+      : 'Pembulatan ratusan: ≤ 50 ke bawah, > 50 ke atas',
     'before-tax': values.valid ? rupiah(values.beforeTax) : '—',
     sale: values.valid ? rupiah(values.sale) : '—',
   };
   for (const [key, value] of Object.entries(outputs)) {
-    const element = document.querySelector(`[data-calc-output="${key}"]`);
+    const element = panel.querySelector(`[data-calc-output="${key}"]`);
     if (element) element.textContent = value;
   }
 
-  const warning = document.querySelector('[data-calc-warning]');
+  const nlLabelEl = panel.querySelector('[data-calc-label="nl"]');
+  if (nlLabelEl) nlLabelEl.textContent = values.nlLabel;
+
+  const susunLimitEl = panel.querySelector('[data-calc-label="susun-limit"]');
+  if (susunLimitEl) {
+    susunLimitEl.textContent = values.maxPaperWidth > 0
+      ? `Nilai terbesar, batas ${fmt(values.maxPaperWidth)} cm`
+      : 'Isi batas lebar kertas';
+  }
+
+  if (isBelanja) {
+    const activeMaxWidth = parseCalculatorNumber(state.calculator.belanja.maxPaperWidth);
+    panel.querySelectorAll('[data-act="calc-set-max-width"]').forEach((chipButton) => {
+      const chipWidth = parseCalculatorNumber(chipButton.dataset.width);
+      const isActive = Number.isFinite(activeMaxWidth) && Math.abs(activeMaxWidth - chipWidth) < 1e-6;
+      chipButton.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      const group = chipButton.closest('.calc-limit-chip-group');
+      if (group) group.classList.toggle('active', isActive);
+      else chipButton.classList.toggle('active', isActive);
+    });
+  }
+
+  const warning = panel.querySelector('[data-calc-warning]');
   if (warning) {
     warning.hidden = !values.outsideStandardRange;
     const message = warning.querySelector('span');
-    if (message) message.textContent = `Lebar kertas ${fmt(values.paperWidth)} cm berada di luar rentang standar 100–180 cm. Harga tetap dihitung sebagai estimasi berdasarkan pricelist.`;
+    if (message) {
+      message.textContent = values.maxPaperWidth < 100
+        ? `Lebar kertas ${fmt(values.paperWidth)} cm melebihi batas maksimal ${fmt(values.maxPaperWidth)} cm. Harga tetap dihitung sebagai estimasi berdasarkan pricelist.`
+        : `Lebar kertas ${fmt(values.paperWidth)} cm berada di luar rentang standar 100–${fmt(values.maxPaperWidth)} cm. Harga tetap dihitung sebagai estimasi berdasarkan pricelist.`;
+    }
   }
-  const usePriceButton = document.querySelector('[data-act="use-price"]');
+  const usePriceButton = panel.querySelector('[data-act="use-price"]');
   if (usePriceButton) {
-    usePriceButton.dataset.price = values.valid ? String(Math.round(values.sale)) : '0';
+    const targetPrice = isBelanja ? values.beforeTax : values.sale;
+    usePriceButton.dataset.price = values.valid ? String(Math.round(targetPrice)) : '0';
     usePriceButton.disabled = !values.valid;
   }
 }
@@ -2196,6 +2326,7 @@ async function handleSubmit(event) {
 app.addEventListener('click', handleClick);
 app.addEventListener('input', handleInput);
 app.addEventListener('change', handleChange);
+app.addEventListener('keydown', handleKeydown);
 app.addEventListener('submit', handleSubmit);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && state.profile?.workspace_id) void refreshData({ showLoading: false });
