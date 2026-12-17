@@ -226,7 +226,7 @@ export function calculatorValues(calcInput) {
   const outsideStandardRange = valid && paperWidth > maxPaperWidth;
   const base = valid ? (paperWidth * pxl * unit / 10000) / susun : 0;
   const discountedRaw = valid ? base + (base * diskonRate) / 100 : 0;
-  const discounted = discountedRaw;
+  const discounted = valid ? roundToHundredAboveFifty(discountedRaw) : 0;
   const beforeTax = valid ? discounted / CALCULATOR_PRE_TAX_DIVISOR : 0;
   const parsedMargin = parseCalculatorNumber(calc.margin);
   const marginRate = Number.isFinite(parsedMargin) ? Math.max(0, parsedMargin) : 0;

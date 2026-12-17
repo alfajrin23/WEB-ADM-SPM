@@ -64,13 +64,30 @@ test('Kalkulator Jual uses L + 0.6 + T for BC/F & BA/F and L + 0.4 + T for CF/BF
   assert.equal(doubleWall.pxl, 76);
   assert.equal(doubleWall.susun, 3);
   assert.equal(doubleWall.paperWidth, 145);
-  // Jual does not round adjusted price to hundreds
+  // Jual also rounds adjusted price to nearest 100 (<= 50 down, > 50 up)
   const expectedBase = (145 * 76 * 7507 / 10000) / 3;
-  const expectedAdjusted = expectedBase * 1.03;
+  const expectedAdjustedRaw = expectedBase * 1.03; // ~2840.298 => rounds down to 2800
   assert.ok(Math.abs(doubleWall.base - expectedBase) < 1e-9);
-  assert.ok(Math.abs(doubleWall.discounted - expectedAdjusted) < 1e-9);
-  assert.ok(Math.abs(doubleWall.beforeTax - expectedAdjusted / CALCULATOR_PRE_TAX_DIVISOR) < 1e-9);
-  assert.ok(Math.abs(doubleWall.sale - doubleWall.beforeTax * 1.4) < 1e-9);
+  assert.ok(Math.abs(doubleWall.discountedRaw - expectedAdjustedRaw) < 1e-9);
+  assert.equal(doubleWall.discounted, 2800);
+  assert.ok(Math.abs(doubleWall.beforeTax - 2800 / CALCULATOR_PRE_TAX_DIVISOR) < 1e-9);
+  assert.ok(Math.abs(doubleWall.sale - (2800 / CALCULATOR_PRE_TAX_DIVISOR) * 1.4) < 1e-9);
+
+  // Jual rounding up (> 50): diskon 3.5% on ~2757.57 => ~2854.09 => rounds up to 2900
+  const jualRoundUp = calculatorValues({
+    mode: 'jual',
+    substance: '3',
+    spec: 'BC/F',
+    panjang: '18',
+    lebar: '18',
+    tinggi: '28.5',
+    diskon: '3.5',
+    margin: '40',
+  });
+  assert.ok(jualRoundUp.discountedRaw > 2850 && jualRoundUp.discountedRaw < 2900);
+  assert.equal(jualRoundUp.discounted, 2900);
+  assert.ok(Math.abs(jualRoundUp.beforeTax - 2900 / CALCULATOR_PRE_TAX_DIVISOR) < 1e-9);
+  assert.ok(Math.abs(jualRoundUp.sale - (2900 / CALCULATOR_PRE_TAX_DIVISOR) * 1.4) < 1e-9);
 
   for (const spec of ['CF', 'BF', 'AF', 'E/F']) {
     const singleWall = calculatorValues({
@@ -332,6 +349,7 @@ test('Rendered Kalkulator page shows correct fields and labels for both Jual and
   assert.match(jualHtml, /data-calc="tinggi"/);
   assert.match(jualHtml, /data-calc="margin"/);
   assert.match(jualHtml, /data-calc-output="sale"/);
+  assert.match(jualHtml, /data-calc-output="adjusted-note"/);
   assert.match(jualHtml, /data-calc-label="nl">L \+ 0,4 \+ T</);
 
   // Verify every spec renders the exact expected formula label in both modes
