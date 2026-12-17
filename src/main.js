@@ -1562,6 +1562,9 @@ function updateCalculatorPreview() {
   const values = calculatorValues(state.calculator);
   const isBelanja = values.mode === 'belanja';
   const fmt = (value) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(value);
+  const rupiahWhole = (value) => new Intl.NumberFormat('id-ID', {
+    style: 'currency', currency: 'IDR', minimumFractionDigits: 0, maximumFractionDigits: 0,
+  }).format(Math.round(Number(value) || 0));
   const outputs = {
     'price-list': integer(values.unit || 0),
     pxl: `${fmt(values.pxl)} cm`,
@@ -1574,7 +1577,10 @@ function updateCalculatorPreview() {
     'adjusted-note': values.valid
       ? `Sebelum pembulatan: ${rupiah(values.discountedRaw)} · ≤ 50 ke bawah, > 50 ke atas`
       : 'Pembulatan ratusan: ≤ 50 ke bawah, > 50 ke atas',
-    'before-tax': values.valid ? rupiah(values.beforeTax) : '—',
+    'before-tax': values.valid ? (isBelanja ? rupiahWhole(values.beforeTax) : rupiah(values.beforeTax)) : '—',
+    'before-tax-note': values.valid
+      ? `Harga setelah penyesuaian ÷ 1,1 (${rupiah(values.beforeTaxRaw)} dibulatkan satuan).`
+      : 'Harga setelah penyesuaian ÷ 1,1, dibulatkan satuan rupiah.',
     sale: values.valid ? rupiah(values.sale) : '—',
   };
   for (const [key, value] of Object.entries(outputs)) {
@@ -1588,7 +1594,7 @@ function updateCalculatorPreview() {
   const susunLimitEl = panel.querySelector('[data-calc-label="susun-limit"]');
   if (susunLimitEl) {
     susunLimitEl.textContent = values.maxPaperWidth > 0
-      ? `Nilai terbesar, batas ${fmt(values.maxPaperWidth)} cm`
+      ? `${isBelanja ? 'Paling efisien' : 'Nilai terbesar'}, batas ${fmt(values.maxPaperWidth)} cm`
       : 'Isi batas lebar kertas';
   }
 

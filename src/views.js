@@ -17,6 +17,9 @@ import { renderBarcodePage } from './barcode.js';
 export { calculatorValues };
 
 const money = (value) => rupiah(value);
+const moneyWhole = (value) => new Intl.NumberFormat('id-ID', {
+  style: 'currency', currency: 'IDR', minimumFractionDigits: 0, maximumFractionDigits: 0,
+}).format(Math.round(Number(value) || 0));
 const smallButton = (label, action, attrs = '', glyph = 'edit', extra = '') =>
   `<button class="icon-button ${extra}" type="button" data-act="${action}" ${attrs} aria-label="${esc(label)}" title="${esc(label)}">${icon(glyph, 16)}</button>`;
 const actionButton = (label, action, attrs = '', glyph = 'plus', style = 'primary') =>
@@ -656,7 +659,7 @@ function calculator(state) {
   const values = calculatorValues(calcState);
   const {
     unit, nlLabel, pxl, nl, susun, maxPaperWidth, paperWidth, paperWidthPerSusun,
-    validWidth, valid, outsideStandardRange, base, discountedRaw, discounted, beforeTax, sale,
+    validWidth, valid, outsideStandardRange, base, discountedRaw, discounted, beforeTaxRaw, beforeTax, sale,
   } = values;
   const fmt = (value) => new Intl.NumberFormat('id-ID', { maximumFractionDigits: 3 }).format(value);
   const presets = getBelanjaMaxWidthPresets(calcState.customMaxWidths);
@@ -704,7 +707,7 @@ function calculator(state) {
       <div class="calc-derived">
         <div><small data-calc-label="nl">${esc(nlLabel)}</small><strong data-calc-output="nl">${validWidth ? `${fmt(nl)} cm` : '—'}</strong></div>
         <div><small>Lebar kertas</small><strong data-calc-output="paper-width">${validWidth ? `${fmt(paperWidth)} cm` : 'Tidak tersedia'}</strong><small>Toleransi 1 cm tiap sisi</small></div>
-        <div><small>Susun</small><strong data-calc-output="susun">${validWidth && susun ? `${susun}×` : '—'}</strong><small data-calc-label="susun-limit">${maxPaperWidth > 0 ? `Nilai terbesar, batas ${fmt(maxPaperWidth)} cm` : 'Isi batas lebar kertas'}</small></div>
+        <div><small>Susun</small><strong data-calc-output="susun">${validWidth && susun ? `${susun}×` : '—'}</strong><small data-calc-label="susun-limit">${maxPaperWidth > 0 ? `Paling efisien, batas ${fmt(maxPaperWidth)} cm` : 'Isi batas lebar kertas'}</small></div>
         <div><small>Lebar kertas / susun</small><strong data-calc-output="paper-width-per-susun">${validWidth ? `${fmt(paperWidthPerSusun)} cm` : '—'}</strong><small>Lebar kertas dibagi susun</small></div>
       </div>`
     : `<div class="panel-heading"><div><p class="eyebrow">02 · UKURAN</p><h2>Ukuran karton</h2></div><span class="calc-step">cm</span></div>
@@ -721,8 +724,8 @@ function calculator(state) {
       <div class="form-grid two-col calc-belanja-pricing">
         <div class="field output-field"><span>Harga dasar</span><strong data-calc-output="base">${valid ? money(base) : '—'}</strong><small>(Lebar kertas ÷ susun) × Panjang × pricelist ÷ 10.000</small></div>
         <label class="field" for="calc-diskon"><span>Diskon</span><div class="input-unit"><input id="calc-diskon" name="diskon" type="number" inputmode="decimal" step="0.1" data-calc="diskon" value="${esc(active.diskon)}"><b>%</b></div><small>Persentase dari harga nasional: 10% menaikkan, -10% menurunkan harga.</small></label>
-        <div class="field output-field"><span>Harga setelah penyesuaian</span><strong data-calc-output="adjusted">${valid ? money(discounted) : '—'}</strong><small data-calc-output="adjusted-note">${valid ? `Sebelum pembulatan: ${money(discountedRaw)} · ≤ 50 ke bawah, > 50 ke atas` : 'Pembulatan ratusan: ≤ 50 ke bawah, > 50 ke atas'}</small></div>
-        <div class="field sale-price"><span>Harga sebelum PPN</span><strong data-calc-output="before-tax">${valid ? money(beforeTax) : '—'}</strong><small>Harga setelah penyesuaian ÷ ${CALCULATOR_PRE_TAX_DIVISOR.toLocaleString('id-ID')}.</small></div>
+        <div class="field output-field"><span>Harga setelah penyesuaian</span><strong data-calc-output="adjusted">${valid ? money(discounted) : '—'}</strong><small>Harga dasar + penyesuaian diskon (nilai asli).</small></div>
+        <div class="field sale-price"><span>Harga sebelum PPN</span><strong data-calc-output="before-tax">${valid ? moneyWhole(beforeTax) : '—'}</strong><small data-calc-output="before-tax-note">${valid ? `Harga setelah penyesuaian ÷ ${CALCULATOR_PRE_TAX_DIVISOR.toLocaleString('id-ID')} (${money(beforeTaxRaw)} dibulatkan satuan).` : `Harga setelah penyesuaian ÷ ${CALCULATOR_PRE_TAX_DIVISOR.toLocaleString('id-ID')}, dibulatkan satuan rupiah.`}</small></div>
       </div>`
     : `<div class="panel-heading"><div><p class="eyebrow">03 · HARGA JUAL</p><h2>Perhitungan harga jual</h2></div><span class="calc-step">otomatis</span></div>
       <div class="form-grid three-col">

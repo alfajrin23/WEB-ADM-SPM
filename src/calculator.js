@@ -25,10 +25,10 @@ export function createDefaultBelanjaCalculator() {
   return {
     substance: '3',
     spec: 'BC/F',
-    panjang: '116',
-    lebar: '52',
-    maxPaperWidth: '180',
-    diskon: '0',
+    panjang: '142.5',
+    lebar: '51',
+    maxPaperWidth: '220',
+    diskon: '14',
   };
 }
 
@@ -141,7 +141,7 @@ export function maxSusunForBelanja(nl, maxPaperWidth) {
     return 0;
   }
   const effectiveMax = Math.floor((maxPaperWidth + 1e-9) / 5) * 5;
-  let susun = 0;
+  let maxCandidate = 0;
   if (effectiveMax >= CALCULATOR_MIN_PAPER_WIDTH && effectiveMax > 2) {
     let candidate = Math.floor((effectiveMax - 2 + 1e-9) / nl);
     while (candidate > 0 && paperWidthFor(nl * candidate) > maxPaperWidth) {
@@ -150,10 +150,27 @@ export function maxSusunForBelanja(nl, maxPaperWidth) {
     while (paperWidthFor(nl * (candidate + 1)) <= maxPaperWidth) {
       candidate += 1;
     }
-    susun = candidate;
+    maxCandidate = candidate;
   }
   // Keep the estimate available when even one susun exceeds the configured roll width.
-  return susun > 0 ? susun : 1;
+  if (maxCandidate <= 1) return 1;
+  if (maxCandidate > 500) return maxCandidate;
+
+  // Pick the most material-efficient susun (smallest Lebar kertas / susun) within maxPaperWidth.
+  // On equal efficiency, prefer the higher susun.
+  let bestSusun = 1;
+  let bestWidthPerSusun = paperWidthFor(nl) / 1;
+  for (let candidate = 2; candidate <= maxCandidate; candidate += 1) {
+    const pw = paperWidthFor(nl * candidate);
+    if (pw > maxPaperWidth) continue;
+    const widthPerSusun = pw / candidate;
+    if (widthPerSusun < bestWidthPerSusun - 1e-9
+      || (Math.abs(widthPerSusun - bestWidthPerSusun) <= 1e-9 && candidate > bestSusun)) {
+      bestSusun = candidate;
+      bestWidthPerSusun = widthPerSusun;
+    }
+  }
+  return bestSusun;
 }
 
 export function calculatorValues(calcInput) {
@@ -186,8 +203,9 @@ export function calculatorValues(calcInput) {
     const outsideStandardRange = validWidth && paperWidth > maxPaperWidth;
     const base = valid ? (paperWidthPerSusun * p * unit) / 10000 : 0;
     const discountedRaw = valid ? base + (base * diskonRate) / 100 : 0;
-    const discounted = valid ? roundToHundredAboveFifty(discountedRaw) : 0;
-    const beforeTax = valid ? discounted / CALCULATOR_PRE_TAX_DIVISOR : 0;
+    const discounted = discountedRaw;
+    const beforeTaxRaw = valid ? discounted / CALCULATOR_PRE_TAX_DIVISOR : 0;
+    const beforeTax = valid ? Math.round(beforeTaxRaw) : 0;
 
     return {
       mode,
@@ -210,6 +228,7 @@ export function calculatorValues(calcInput) {
       base,
       discountedRaw,
       discounted,
+      beforeTaxRaw,
       beforeTax,
       sale: beforeTax,
     };
@@ -253,6 +272,7 @@ export function calculatorValues(calcInput) {
     base,
     discountedRaw,
     discounted,
+    beforeTaxRaw: beforeTax,
     beforeTax,
     sale,
   };
