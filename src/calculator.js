@@ -4,6 +4,7 @@ export const CALCULATOR_PRE_TAX_DIVISOR = 1.1;
 export const CALCULATOR_MIN_PAPER_WIDTH = 100;
 export const CALCULATOR_JUAL_MAX_PAPER_WIDTH = 180;
 export const CALCULATOR_JUAL_MAX_SUSUN = 4;
+export const CALCULATOR_BELANJA_MAX_SUSUN = 5;
 export const CALCULATOR_BELANJA_DEFAULT_MAX_WIDTHS = [180, 220];
 export const CALCULATOR_MAX_WIDTHS_STORAGE_KEY = 'spm-calculator-belanja-max-widths';
 
@@ -113,12 +114,7 @@ export function paperWidthFor(width) {
 }
 
 export function paperWidthForBelanja(width) {
-  const widthWithEdgeAllowance = width + 1;
-  if (widthWithEdgeAllowance <= CALCULATOR_MIN_PAPER_WIDTH) return CALCULATOR_MIN_PAPER_WIDTH;
-  if (widthWithEdgeAllowance <= 200) {
-    return Math.ceil((widthWithEdgeAllowance - 1e-9) / 5) * 5;
-  }
-  return Math.ceil((widthWithEdgeAllowance - 1e-9) / 10) * 10;
+  return paperWidthFor(width);
 }
 
 export function roundToHundredAboveFifty(value) {
@@ -145,43 +141,20 @@ export function maxSusunForJual(nl, maxPaperWidth = CALCULATOR_JUAL_MAX_PAPER_WI
   return susun > 0 ? susun : 1;
 }
 
-export function maxSusunForBelanja(nl, maxPaperWidth) {
-  if (!Number.isFinite(nl) || nl <= 0 || !Number.isFinite(maxPaperWidth) || maxPaperWidth <= 0) {
+export function maxSusunForBelanja(widthPerSheet, maxPaperWidth, maxSusunCap = CALCULATOR_BELANJA_MAX_SUSUN) {
+  if (!Number.isFinite(widthPerSheet) || widthPerSheet <= 0 || !Number.isFinite(maxPaperWidth) || maxPaperWidth <= 0) {
     return 0;
   }
-  const effectiveMax = maxPaperWidth <= 200
-    ? Math.floor((maxPaperWidth + 1e-9) / 5) * 5
-    : Math.floor((maxPaperWidth + 1e-9) / 10) * 10;
-  let maxCandidate = 0;
-  if (effectiveMax >= CALCULATOR_MIN_PAPER_WIDTH && effectiveMax > 1) {
-    let candidate = Math.floor((effectiveMax - 1 + 1e-9) / nl);
-    while (candidate > 0 && paperWidthForBelanja(nl * candidate) > maxPaperWidth) {
-      candidate -= 1;
+  const cap = Math.max(1, Math.floor(Number(maxSusunCap) || CALCULATOR_BELANJA_MAX_SUSUN));
+  let susun = 0;
+  for (let candidate = cap; candidate >= 1; candidate -= 1) {
+    if (paperWidthForBelanja(widthPerSheet * candidate) <= maxPaperWidth) {
+      susun = candidate;
+      break;
     }
-    while (paperWidthForBelanja(nl * (candidate + 1)) <= maxPaperWidth) {
-      candidate += 1;
-    }
-    maxCandidate = candidate;
   }
   // Keep the estimate available when even one susun exceeds the configured roll width.
-  if (maxCandidate <= 1) return 1;
-  if (maxCandidate > 500) return maxCandidate;
-
-  // Pick the most material-efficient susun (smallest Lebar kertas / susun) within maxPaperWidth.
-  // On equal efficiency, prefer the higher susun.
-  let bestSusun = 1;
-  let bestWidthPerSusun = paperWidthForBelanja(nl) / 1;
-  for (let candidate = 2; candidate <= maxCandidate; candidate += 1) {
-    const pw = paperWidthForBelanja(nl * candidate);
-    if (pw > maxPaperWidth) continue;
-    const widthPerSusun = pw / candidate;
-    if (widthPerSusun < bestWidthPerSusun - 1e-9
-      || (Math.abs(widthPerSusun - bestWidthPerSusun) <= 1e-9 && candidate > bestSusun)) {
-      bestSusun = candidate;
-      bestWidthPerSusun = widthPerSusun;
-    }
-  }
-  return bestSusun;
+  return susun > 0 ? susun : 1;
 }
 
 export function calculatorValues(calcInput) {
@@ -205,8 +178,8 @@ export function calculatorValues(calcInput) {
     const parsedMaxWidth = parseCalculatorNumber(calc.maxPaperWidth);
     const maxPaperWidth = Number.isFinite(parsedMaxWidth) && parsedMaxWidth > 0 ? parsedMaxWidth : 0;
     const nl = l > 0 ? l + allowance : 0;
-    const susun = maxSusunForBelanja(nl, maxPaperWidth);
-    const paperWidth = susun > 0 ? paperWidthForBelanja(nl * susun) : 0;
+    const susun = maxSusunForBelanja(l, maxPaperWidth);
+    const paperWidth = susun > 0 ? paperWidthForBelanja(l * susun) : 0;
     const paperWidthPerSusun = susun > 0 ? paperWidth / susun : 0;
     const validWidth = susun > 0 && Number.isFinite(nl) && nl > 0
       && Number.isFinite(paperWidth) && paperWidth > 0 && maxPaperWidth > 0;

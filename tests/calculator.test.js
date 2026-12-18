@@ -226,19 +226,48 @@ test('Kalkulator Belanja matches ALL 7 PO items (#1..#7) and PO subtotal (111.22
   assert.equal(subtotal, 111224600);
 });
 
-test('Kalkulator Belanja supports 180, 220, and arbitrary custom maxPaperWidth with optimal efficient susun', () => {
-  // L=51, BC/F => nl=51.6
-  // 180 cm: 2x => 105 (52.5/pcs) beats 3x => 160 (53.333/pcs)
-  // 220 cm: 4x => 210 (52.5/pcs, ties 2x so prefers higher susun 4x)
-  // 270 cm: 5x => 260 (52.0/pcs, strictly more efficient than 4x)
+test('Kalkulator Belanja computes paperWidth as ceil5(L * susun + 2) across 205/210/215/220 boundaries', () => {
+  // User case 1: P=178, L=67.4, susun=3 => 67.4*3 = 202.2, +2 = 204.2 => 205 cm (NOT 210!)
+  const case205Bcf = calculatorValues({ mode: 'belanja', substance: '3', spec: 'BC/F', panjang: '178', lebar: '67.4', maxPaperWidth: '220', diskon: '14' });
+  assert.equal(case205Bcf.susun, 3);
+  assert.equal(case205Bcf.paperWidth, 205);
+  assert.ok(Math.abs(case205Bcf.paperWidthPerSusun - 205 / 3) < 1e-9);
+  assert.equal(case205Bcf.beforeTax, Math.round((((205 / 3) * 178 * 7507) / 10000) * 1.14 / 1.1));
+
+  const case205Bf = calculatorValues({ mode: 'belanja', substance: '3', spec: 'BF', panjang: '178', lebar: '67.4', maxPaperWidth: '220', diskon: '14' });
+  assert.equal(case205Bf.susun, 3);
+  assert.equal(case205Bf.paperWidth, 205);
+  assert.equal(case205Bf.nlLabel, 'L + 0,4');
+
+  // User case 2: L*susun = 203.1 (L=67.7, susun=3) => 203.1 + 2 = 205.1 => 210 cm
+  const case210 = calculatorValues({ mode: 'belanja', substance: '3', spec: 'BC/F', panjang: '178', lebar: '67.7', maxPaperWidth: '220', diskon: '14' });
+  assert.equal(case210.susun, 3);
+  assert.equal(case210.paperWidth, 210);
+  assert.equal(case210.paperWidthPerSusun, 70);
+
+  // Exact 5 cm step boundaries with +2 cm edge trim
+  assert.equal(paperWidthForBelanja(202.2), 205); // 204.2 -> 205
+  assert.equal(paperWidthForBelanja(203.0), 205); // 205.0 -> 205
+  assert.equal(paperWidthForBelanja(203.1), 210); // 205.1 -> 210
+  assert.equal(paperWidthForBelanja(208.0), 210); // 210.0 -> 210
+  assert.equal(paperWidthForBelanja(208.1), 215); // 210.1 -> 215
+  assert.equal(paperWidthForBelanja(213.0), 215); // 215.0 -> 215
+  assert.equal(paperWidthForBelanja(213.1), 220); // 215.1 -> 220
+  assert.equal(paperWidthForBelanja(218.0), 220); // 220.0 -> 220
+});
+
+test('Kalkulator Belanja supports 180, 220, and arbitrary custom maxPaperWidth', () => {
+  // L=51:
+  // 180 cm: 3x => 51*3+2 = 155 cm
+  // 220 cm: 4x => 51*4+2 = 206 => 210 cm (PO #7 = 5.820)
+  // 270 cm: 5x => 51*5+2 = 257 => 260 cm
   const at180 = calculatorValues({ mode: 'belanja', substance: '3', spec: 'BC/F', panjang: '142.5', lebar: '51', maxPaperWidth: '180', diskon: '14' });
   const at220 = calculatorValues({ mode: 'belanja', substance: '3', spec: 'BC/F', panjang: '142.5', lebar: '51', maxPaperWidth: '220', diskon: '14' });
   const at270 = calculatorValues({ mode: 'belanja', substance: '3', spec: 'BC/F', panjang: '142.5', lebar: '51', maxPaperWidth: '270', diskon: '14' });
 
-  assert.equal(at180.susun, 2);
-  assert.equal(at180.paperWidth, 105);
-  assert.equal(at180.paperWidthPerSusun, 52.5);
-  assert.equal(at180.beforeTax, 5820);
+  assert.equal(at180.susun, 3);
+  assert.equal(at180.paperWidth, 155);
+  assert.ok(Math.abs(at180.paperWidthPerSusun - 155 / 3) < 1e-9);
 
   assert.equal(at220.susun, 4);
   assert.equal(at220.paperWidth, 210);
@@ -258,29 +287,19 @@ test('Kalkulator Belanja supports 180, 220, and arbitrary custom maxPaperWidth w
   assert.equal(po1At220.paperWidth, 185);
   assert.equal(po1At220.beforeTax, 15688);
 
-  // Small width with 220 cm picks most efficient susun > 4x:
-  // L=29, BF => nl=29.4: 6x=180 (30.0), 7x=210 (30.0) => tie prefers higher susun 7x!
-  const manySusun = calculatorValues({ mode: 'belanja', substance: '3', spec: 'BF', panjang: '100', lebar: '29', maxPaperWidth: '220', diskon: '0' });
-  assert.equal(manySusun.nlLabel, 'L + 0,4');
-  assert.ok(Math.abs(manySusun.nl - 29.4) < 1e-9);
-  assert.equal(manySusun.susun, 7);
-  assert.equal(manySusun.paperWidth, 210);
-  assert.equal(manySusun.paperWidthPerSusun, 30);
+  // Exact boundary: L=54.5 at 220 => 4x gives 54.5*4+2 = 220 => 220 cm
+  assert.equal(maxSusunForBelanja(54.5, 220), 4);
+  assert.equal(paperWidthForBelanja(54.5 * 4), 220);
 
-  // Exact boundary: nl=54.75 at 220 => 4x gives 219+1=220 => 220/4 = 55.0
-  assert.equal(maxSusunForBelanja(54.75, 220), 4);
-  assert.equal(paperWidthForBelanja(54.75 * 4), 220);
-
-  // Non-multiple-of-5 custom max width (e.g. 183 => effective max 180)
-  // nl=20: 8x => 160+1=161 => 165 (20.625/pcs), 9x => 180+1=181 => 185 > 183
-  assert.equal(maxSusunForBelanja(20, 183), 8);
-  assert.equal(paperWidthForBelanja(20 * 8), 165);
-  assert.ok(paperWidthForBelanja(20 * 9) > 183);
+  // Non-multiple-of-5 custom max width (e.g. 183 => max roll <= 183 is 180)
+  // L=35.6: 5x => 35.6*5+2 = 180 <= 183
+  assert.equal(maxSusunForBelanja(35.6, 183), 5);
+  assert.equal(paperWidthForBelanja(35.6 * 5), 180);
 
   // Exceeding configured max width falls back to susun=1 with warning flag
   const overflow = calculatorValues({ mode: 'belanja', substance: '3', spec: 'BC/F', panjang: '100', lebar: '230', maxPaperWidth: '220', diskon: '0' });
   assert.equal(overflow.susun, 1);
-  assert.equal(overflow.paperWidth, 240);
+  assert.equal(overflow.paperWidth, 235);
   assert.equal(overflow.outsideStandardRange, true);
 });
 
@@ -298,15 +317,15 @@ test('Kalkulator Belanja applies 0.4 vs 0.6 across all 6 specs', () => {
 });
 
 test('Kalkulator Belanja computes positive & negative diskon without 100-rounding and rounds beforeTax to whole rupiah', () => {
-  // Using substance 1, spec BF (unit = 4283), L = 49.6 (nl = 50, susun = 3 at 180 => paperWidth = 155, paperWidthPerSusun = 155/3)
+  // Using substance 1, spec BF (unit = 4283), L = 50 (50*3+2 = 152 => paperWidth = 155, paperWidthPerSusun = 155/3)
   const unit = 4283;
   const pFor = (target) => (target * 10000) / ((155 / 3) * unit);
 
-  const negDisc = calculatorValues({ mode: 'belanja', substance: '1', spec: 'BF', panjang: String(pFor(3155.555556)), lebar: '49.6', maxPaperWidth: '180', diskon: '-10' });
+  const negDisc = calculatorValues({ mode: 'belanja', substance: '1', spec: 'BF', panjang: String(pFor(3155.555556)), lebar: '50', maxPaperWidth: '180', diskon: '-10' });
   assert.ok(Math.abs(negDisc.discounted - 2840) < 1e-3);
   assert.equal(negDisc.beforeTax, Math.round(2840 / 1.1)); // 2582
 
-  const posDisc = calculatorValues({ mode: 'belanja', substance: '1', spec: 'BF', panjang: String(pFor(2600)), lebar: '49.6', maxPaperWidth: '180', diskon: '10' });
+  const posDisc = calculatorValues({ mode: 'belanja', substance: '1', spec: 'BF', panjang: String(pFor(2600)), lebar: '50', maxPaperWidth: '180', diskon: '10' });
   assert.ok(Math.abs(posDisc.discounted - 2860) < 1e-6);
   assert.equal(posDisc.beforeTax, Math.round(2860 / 1.1)); // 2600
 });
@@ -370,7 +389,8 @@ test('Rendered Kalkulator page shows correct fields and labels for both Jual and
   assert.doesNotMatch(belanjaHtml, /data-calc-output="sale"/);
   assert.match(belanjaHtml, /data-calc-output="before-tax"/);
   assert.match(belanjaHtml, /data-calc-output="before-tax-note"/);
-  assert.match(belanjaHtml, /Paling efisien, batas 220 cm/);
+  assert.match(belanjaHtml, /Buangan 2 cm \(L × susun \+ 2\)/);
+  assert.match(belanjaHtml, /Nilai terbesar, batas 220 cm/);
 
   calcState.mode = 'jual';
   calcState.jual.spec = 'E/F';

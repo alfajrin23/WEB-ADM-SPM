@@ -706,8 +706,8 @@ function calculator(state) {
       </div>
       <div class="calc-derived">
         <div><small data-calc-label="nl">${esc(nlLabel)}</small><strong data-calc-output="nl">${validWidth ? `${fmt(nl)} cm` : '—'}</strong></div>
-        <div><small>Lebar kertas</small><strong data-calc-output="paper-width">${validWidth ? `${fmt(paperWidth)} cm` : 'Tidak tersedia'}</strong><small>Toleransi 0,5 cm tiap sisi</small></div>
-        <div><small>Susun</small><strong data-calc-output="susun">${validWidth && susun ? `${susun}×` : '—'}</strong><small data-calc-label="susun-limit">${maxPaperWidth > 0 ? `Paling efisien, batas ${fmt(maxPaperWidth)} cm` : 'Isi batas lebar kertas'}</small></div>
+        <div><small>Lebar kertas</small><strong data-calc-output="paper-width">${validWidth ? `${fmt(paperWidth)} cm` : 'Tidak tersedia'}</strong><small>Buangan 2 cm (L × susun + 2)</small></div>
+        <div><small>Susun</small><strong data-calc-output="susun">${validWidth && susun ? `${susun}×` : '—'}</strong><small data-calc-label="susun-limit">${maxPaperWidth > 0 ? `Nilai terbesar, batas ${fmt(maxPaperWidth)} cm` : 'Isi batas lebar kertas'}</small></div>
         <div><small>Lebar kertas / susun</small><strong data-calc-output="paper-width-per-susun">${validWidth ? `${fmt(paperWidthPerSusun)} cm` : '—'}</strong><small>Lebar kertas dibagi susun</small></div>
       </div>`
     : `<div class="panel-heading"><div><p class="eyebrow">02 · UKURAN</p><h2>Ukuran karton</h2></div><span class="calc-step">cm</span></div>

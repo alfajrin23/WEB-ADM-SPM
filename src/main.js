@@ -1594,7 +1594,7 @@ function updateCalculatorPreview() {
   const susunLimitEl = panel.querySelector('[data-calc-label="susun-limit"]');
   if (susunLimitEl) {
     susunLimitEl.textContent = values.maxPaperWidth > 0
-      ? `${isBelanja ? 'Paling efisien' : 'Nilai terbesar'}, batas ${fmt(values.maxPaperWidth)} cm`
+      ? `Nilai terbesar, batas ${fmt(values.maxPaperWidth)} cm`
       : 'Isi batas lebar kertas';
   }
 
