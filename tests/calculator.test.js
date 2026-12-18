@@ -49,7 +49,7 @@ test('roundToHundredAboveFifty rounds <= 50 down and > 50 up to nearest 100', ()
   assert.equal(roundToHundredAboveFifty(-120), 0);
 });
 
-test('Kalkulator Jual uses L + 0.6 + T for BC/F & BA/F and L + 0.4 + T for CF/BF/AF/E/F', () => {
+test('Kalkulator Jual always uses L + 0.6 + T across all 6 specs (no 0.4/0.6 spec split)', () => {
   const doubleWall = calculatorValues({
     mode: 'jual',
     substance: '3',
@@ -61,6 +61,7 @@ test('Kalkulator Jual uses L + 0.6 + T for BC/F & BA/F and L + 0.4 + T for CF/BF
     margin: '40',
   });
   assert.equal(doubleWall.nlLabel, 'L + 0,6 + T');
+  assert.equal(doubleWall.allowance, 0.6);
   assert.ok(Math.abs(doubleWall.nl - 47.1) < 1e-9);
   assert.equal(doubleWall.pxl, 76);
   assert.equal(doubleWall.susun, 3);
@@ -90,8 +91,9 @@ test('Kalkulator Jual uses L + 0.6 + T for BC/F & BA/F and L + 0.4 + T for CF/BF
   assert.ok(Math.abs(jualRoundUp.beforeTax - 2900 / CALCULATOR_PRE_TAX_DIVISOR) < 1e-9);
   assert.ok(Math.abs(jualRoundUp.sale - (2900 / CALCULATOR_PRE_TAX_DIVISOR) * 1.4) < 1e-9);
 
-  for (const spec of ['CF', 'BF', 'AF', 'E/F']) {
-    const singleWall = calculatorValues({
+  // Every spec (BF, CF, AF, E/F, BC/F, BA/F) keeps L + 0,6 + T = 47.1 in Kalkulator Jual
+  for (const spec of ['CF', 'BF', 'AF', 'E/F', 'BC/F', 'BA/F']) {
+    const res = calculatorValues({
       mode: 'jual',
       substance: '3',
       spec,
@@ -101,51 +103,69 @@ test('Kalkulator Jual uses L + 0.6 + T for BC/F & BA/F and L + 0.4 + T for CF/BF
       diskon: '3',
       margin: '40',
     });
-    assert.equal(singleWall.nlLabel, 'L + 0,4 + T');
-    assert.ok(Math.abs(singleWall.nl - 46.9) < 1e-9);
+    assert.equal(res.nlLabel, 'L + 0,6 + T', `Jual ${spec} nlLabel`);
+    assert.equal(res.allowance, 0.6, `Jual ${spec} allowance`);
+    assert.ok(Math.abs(res.nl - 47.1) < 1e-9, `Jual ${spec} nl`);
+    assert.equal(res.susun, 3, `Jual ${spec} susun`);
+    assert.equal(res.paperWidth, 145, `Jual ${spec} paperWidth`);
   }
-
-  const baFlute = calculatorValues({
-    mode: 'jual',
-    substance: '3',
-    spec: 'BA/F',
-    panjang: '18',
-    lebar: '18',
-    tinggi: '28.5',
-    diskon: '3',
-    margin: '40',
-  });
-  assert.equal(baFlute.nlLabel, 'L + 0,6 + T');
-  assert.ok(Math.abs(baFlute.nl - 47.1) < 1e-9);
 });
 
-test('Kalkulator Jual boundary: 0.4 vs 0.6 allowance accurately affects susun at 180 cm limit', () => {
-  // L=40, T=18.8: BF => nl=59.2 (x3=177.6, +2=179.6 => 180cm, susun=3)
-  // BC/F => nl=59.4 (x3=178.2, +2=180.2 => 185cm > 180, susun=2)
-  const bf = calculatorValues({
+test('Kalkulator Jual paper width & susun boundaries (nl * susun + 2, step 5 cm, min 100, max 180, max 4x)', () => {
+  // Exact 180 cm fit: L=20, T=38.7333 => nl=59.3333 => 59.3333*3 = 178.0, +2 = 180.0 => susun=3, pw=180
+  const fit180 = calculatorValues({
     mode: 'jual',
     substance: '3',
     spec: 'BF',
     panjang: '30',
-    lebar: '40',
-    tinggi: '18.8',
+    lebar: '20',
+    tinggi: String(178 / 3 - 20.6),
     diskon: '0',
     margin: '20',
   });
-  const bcf = calculatorValues({
-    mode: 'jual',
-    substance: '3',
-    spec: 'BC/F',
-    panjang: '30',
-    lebar: '40',
-    tinggi: '18.8',
-    diskon: '0',
-    margin: '20',
-  });
-  assert.equal(bf.susun, 3);
-  assert.equal(bf.paperWidth, 180);
-  assert.equal(bcf.susun, 2);
-  assert.equal(bcf.paperWidth, 125);
+  assert.equal(fit180.susun, 3);
+  assert.equal(fit180.paperWidth, 180);
+  assert.equal(fit180.outsideStandardRange, false);
+
+  // Just over 180 cm for 3x: L=40, T=18.8 => nl=59.4 for BOTH BF & BC/F => 59.4*3+2=180.2>180 => susun=2, pw=125
+  for (const spec of ['BF', 'BC/F']) {
+    const res = calculatorValues({
+      mode: 'jual',
+      substance: '3',
+      spec,
+      panjang: '30',
+      lebar: '40',
+      tinggi: '18.8',
+      diskon: '0',
+      margin: '20',
+    });
+    assert.ok(Math.abs(res.nl - 59.4) < 1e-9);
+    assert.equal(res.susun, 2);
+    assert.equal(res.paperWidth, 125);
+    assert.equal(res.outsideStandardRange, false);
+  }
+
+  // Exact 5 cm boundary at 145 vs 150:
+  // nl = 47.6667 => 47.6667*3 = 143.0, +2 = 145.0 => pw=145
+  const b145 = calculatorValues({ mode: 'jual', substance: '3', spec: 'BF', panjang: '20', lebar: '20', tinggi: String(143 / 3 - 20.6), diskon: '0', margin: '0' });
+  assert.equal(b145.susun, 3);
+  assert.equal(b145.paperWidth, 145);
+
+  // nl = 47.7 => 47.7*3 = 143.1, +2 = 145.1 => pw=150
+  const b150 = calculatorValues({ mode: 'jual', substance: '3', spec: 'BF', panjang: '20', lebar: '20', tinggi: '27.1', diskon: '0', margin: '0' });
+  assert.equal(b150.susun, 3);
+  assert.equal(b150.paperWidth, 150);
+
+  // Small box hits min 100 cm and max 4x susun cap: L=10, T=10 => nl=20.6 => 4x => 82.4+2=84.4 => min 100 cm
+  const smallBox = calculatorValues({ mode: 'jual', substance: '3', spec: 'BF', panjang: '15', lebar: '10', tinggi: '10', diskon: '0', margin: '0' });
+  assert.equal(smallBox.susun, 4);
+  assert.equal(smallBox.paperWidth, 100);
+
+  // Oversized single susun (> 180 cm): L=100, T=80 => nl=180.6 => 1x => 182.6 => 185 cm, outsideStandardRange=true
+  const oversized = calculatorValues({ mode: 'jual', substance: '3', spec: 'BC/F', panjang: '100', lebar: '100', tinggi: '80', diskon: '0', margin: '0' });
+  assert.equal(oversized.susun, 1);
+  assert.equal(oversized.paperWidth, 185);
+  assert.equal(oversized.outsideStandardRange, true);
 });
 
 test('Kalkulator Jual maintains backward compatibility with legacy flat object', () => {
@@ -392,6 +412,8 @@ test('Rendered Kalkulator page shows correct fields and labels for both Jual and
   assert.match(belanjaHtml, /Buangan 2 cm \(L × susun \+ 2\)/);
   assert.match(belanjaHtml, /Nilai terbesar, batas 220 cm/);
 
+  assert.match(belanjaHtml, /CF, BF, AF, E\/F → \+0,4 cm · BC\/F, BA\/F → \+0,6 cm/);
+
   calcState.mode = 'jual';
   calcState.jual.spec = 'E/F';
   const jualHtml = renderPage('kalkulator', {}, { calculator: calcState, calculatorTarget: null });
@@ -400,9 +422,10 @@ test('Rendered Kalkulator page shows correct fields and labels for both Jual and
   assert.match(jualHtml, /data-calc="margin"/);
   assert.match(jualHtml, /data-calc-output="sale"/);
   assert.match(jualHtml, /data-calc-output="adjusted-note"/);
-  assert.match(jualHtml, /data-calc-label="nl">L \+ 0,4 \+ T</);
+  assert.match(jualHtml, /data-calc-label="nl">L \+ 0,6 \+ T</);
+  assert.doesNotMatch(jualHtml, /CF, BF, AF, E\/F → \+0,4 cm/);
 
-  // Verify every spec renders the exact expected formula label in both modes
+  // Verify every spec renders 0,4/0,6 in Belanja and ALWAYS 0,6 in Jual
   for (const [spec, expectedAllowance] of [['CF', '0,4'], ['BF', '0,4'], ['AF', '0,4'], ['E/F', '0,4'], ['BC/F', '0,6'], ['BA/F', '0,6']]) {
     calcState.mode = 'belanja';
     calcState.belanja.spec = spec;
@@ -414,7 +437,7 @@ test('Rendered Kalkulator page shows correct fields and labels for both Jual and
     calcState.mode = 'jual';
     calcState.jual.spec = spec;
     const htmlJual = renderPage('kalkulator', {}, { calculator: calcState, calculatorTarget: 0 });
-    assert.match(htmlJual, new RegExp(`data-calc-label="nl">L \\+ ${expectedAllowance} \\+ T<`));
+    assert.match(htmlJual, /data-calc-label="nl">L \+ 0,6 \+ T</);
     const jualVals = calculatorValues(calcState);
     assert.match(htmlJual, new RegExp(`data-act="use-price" data-price="${Math.round(jualVals.sale)}"`));
   }

@@ -4,6 +4,7 @@ export const CALCULATOR_PRE_TAX_DIVISOR = 1.1;
 export const CALCULATOR_MIN_PAPER_WIDTH = 100;
 export const CALCULATOR_JUAL_MAX_PAPER_WIDTH = 180;
 export const CALCULATOR_JUAL_MAX_SUSUN = 4;
+export const CALCULATOR_JUAL_WIDTH_ALLOWANCE = 0.6;
 export const CALCULATOR_BELANJA_MAX_SUSUN = 5;
 export const CALCULATOR_BELANJA_DEFAULT_MAX_WIDTHS = [180, 220];
 export const CALCULATOR_MAX_WIDTHS_STORAGE_KEY = 'spm-calculator-belanja-max-widths';
@@ -218,8 +219,10 @@ export function calculatorValues(calcInput) {
     };
   }
 
+  const jualAllowance = CALCULATOR_JUAL_WIDTH_ALLOWANCE;
+  const jualAllowanceLabel = '0,6';
   const pxl = (p + l) * 2 + 4;
-  const nl = l + allowance + t;
+  const nl = l + jualAllowance + t;
   const maxPaperWidth = CALCULATOR_JUAL_MAX_PAPER_WIDTH;
   const susun = maxSusunForJual(nl, maxPaperWidth);
   const paperWidth = susun > 0 ? paperWidthFor(nl * susun) : 0;
@@ -238,9 +241,9 @@ export function calculatorValues(calcInput) {
   return {
     mode,
     unit,
-    allowance,
-    allowanceLabel,
-    nlLabel: `L + ${allowanceLabel} + T`,
+    allowance: jualAllowance,
+    allowanceLabel: jualAllowanceLabel,
+    nlLabel: `L + ${jualAllowanceLabel} + T`,
     panjang: p,
     lebar: l,
     tinggi: t,
