@@ -178,7 +178,7 @@ export function calculatorValues(calcInput) {
   if (mode === 'belanja') {
     const parsedMaxWidth = parseCalculatorNumber(calc.maxPaperWidth);
     const maxPaperWidth = Number.isFinite(parsedMaxWidth) && parsedMaxWidth > 0 ? parsedMaxWidth : 0;
-    const nl = l > 0 ? l + allowance : 0;
+    const nl = l > 0 ? l : 0;
     const susun = maxSusunForBelanja(l, maxPaperWidth);
     const paperWidth = susun > 0 ? paperWidthForBelanja(l * susun) : 0;
     const paperWidthPerSusun = susun > 0 ? paperWidth / susun : 0;
@@ -195,9 +195,9 @@ export function calculatorValues(calcInput) {
     return {
       mode,
       unit,
-      allowance,
-      allowanceLabel,
-      nlLabel: `L + ${allowanceLabel}`,
+      allowance: 0,
+      allowanceLabel: '0',
+      nlLabel: 'L',
       panjang: p,
       lebar: l,
       tinggi: 0,

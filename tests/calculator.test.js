@@ -198,8 +198,8 @@ test('Kalkulator Belanja uses only Panjang & Lebar, direct Panjang formula, exac
   });
 
   assert.equal(po1.mode, 'belanja');
-  assert.equal(po1.nlLabel, 'L + 0,6');
-  assert.ok(Math.abs(po1.nl - 90.2) < 1e-9);
+  assert.equal(po1.nlLabel, 'L');
+  assert.ok(Math.abs(po1.nl - 89.6) < 1e-9);
   assert.equal(po1.susun, 2);
   assert.equal(po1.paperWidth, 185);
   assert.ok(Math.abs(po1.paperWidthPerSusun - 92.5) < 1e-9);
@@ -257,7 +257,8 @@ test('Kalkulator Belanja computes paperWidth as ceil5(L * susun + 2) across 205/
   const case205Bf = calculatorValues({ mode: 'belanja', substance: '3', spec: 'BF', panjang: '178', lebar: '67.4', maxPaperWidth: '220', diskon: '14' });
   assert.equal(case205Bf.susun, 3);
   assert.equal(case205Bf.paperWidth, 205);
-  assert.equal(case205Bf.nlLabel, 'L + 0,4');
+  assert.equal(case205Bf.nlLabel, 'L');
+  assert.ok(Math.abs(case205Bf.nl - 67.4) < 1e-9);
 
   // User case 2: L*susun = 203.1 (L=67.7, susun=3) => 203.1 + 2 = 205.1 => 210 cm
   const case210 = calculatorValues({ mode: 'belanja', substance: '3', spec: 'BC/F', panjang: '178', lebar: '67.7', maxPaperWidth: '220', diskon: '14' });
@@ -323,16 +324,12 @@ test('Kalkulator Belanja supports 180, 220, and arbitrary custom maxPaperWidth',
   assert.equal(overflow.outsideStandardRange, true);
 });
 
-test('Kalkulator Belanja applies 0.4 vs 0.6 across all 6 specs', () => {
-  for (const spec of ['CF', 'BF', 'AF', 'E/F']) {
+test('Kalkulator Belanja uses L directly (no +0.4/+0.6) across all 6 specs without affecting pre-VAT price', () => {
+  for (const spec of ['CF', 'BF', 'AF', 'E/F', 'BC/F', 'BA/F']) {
     const res = calculatorValues({ mode: 'belanja', substance: '3', spec, panjang: '100', lebar: '50', maxPaperWidth: '180', diskon: '0' });
-    assert.equal(res.nlLabel, 'L + 0,4');
-    assert.ok(Math.abs(res.nl - 50.4) < 1e-9);
-  }
-  for (const spec of ['BC/F', 'BA/F']) {
-    const res = calculatorValues({ mode: 'belanja', substance: '3', spec, panjang: '100', lebar: '50', maxPaperWidth: '180', diskon: '0' });
-    assert.equal(res.nlLabel, 'L + 0,6');
-    assert.ok(Math.abs(res.nl - 50.6) < 1e-9);
+    assert.equal(res.nlLabel, 'L', `Belanja ${spec} nlLabel`);
+    assert.equal(res.allowance, 0, `Belanja ${spec} allowance`);
+    assert.ok(Math.abs(res.nl - 50) < 1e-9, `Belanja ${spec} nl`);
   }
 });
 
@@ -404,15 +401,14 @@ test('Rendered Kalkulator page shows correct fields and labels for both Jual and
   assert.match(belanjaHtml, /data-width="220"/);
   assert.match(belanjaHtml, /data-width="250"/);
   assert.match(belanjaHtml, /data-calc-output="paper-width-per-susun"/);
-  assert.match(belanjaHtml, /data-calc-label="nl">L \+ 0,4</);
+  assert.match(belanjaHtml, /data-calc-label="nl">L</);
   assert.doesNotMatch(belanjaHtml, /data-calc="margin"/);
   assert.doesNotMatch(belanjaHtml, /data-calc-output="sale"/);
   assert.match(belanjaHtml, /data-calc-output="before-tax"/);
   assert.match(belanjaHtml, /data-calc-output="before-tax-note"/);
   assert.match(belanjaHtml, /Buangan 2 cm \(L × susun \+ 2\)/);
   assert.match(belanjaHtml, /Nilai terbesar, batas 220 cm/);
-
-  assert.match(belanjaHtml, /CF, BF, AF, E\/F → \+0,4 cm · BC\/F, BA\/F → \+0,6 cm/);
+  assert.doesNotMatch(belanjaHtml, /CF, BF, AF, E\/F → \+0,4 cm/);
 
   calcState.mode = 'jual';
   calcState.jual.spec = 'E/F';
@@ -425,12 +421,12 @@ test('Rendered Kalkulator page shows correct fields and labels for both Jual and
   assert.match(jualHtml, /data-calc-label="nl">L \+ 0,6 \+ T</);
   assert.doesNotMatch(jualHtml, /CF, BF, AF, E\/F → \+0,4 cm/);
 
-  // Verify every spec renders 0,4/0,6 in Belanja and ALWAYS 0,6 in Jual
-  for (const [spec, expectedAllowance] of [['CF', '0,4'], ['BF', '0,4'], ['AF', '0,4'], ['E/F', '0,4'], ['BC/F', '0,6'], ['BA/F', '0,6']]) {
+  // Verify every spec renders L in Belanja and ALWAYS L + 0,6 + T in Jual
+  for (const spec of ['CF', 'BF', 'AF', 'E/F', 'BC/F', 'BA/F']) {
     calcState.mode = 'belanja';
     calcState.belanja.spec = spec;
     const htmlBelanja = renderPage('kalkulator', {}, { calculator: calcState, calculatorTarget: 0 });
-    assert.match(htmlBelanja, new RegExp(`data-calc-label="nl">L \\+ ${expectedAllowance}<`));
+    assert.match(htmlBelanja, /data-calc-label="nl">L</);
     const belanjaVals = calculatorValues(calcState);
     assert.match(htmlBelanja, new RegExp(`data-act="use-price" data-price="${Math.round(belanjaVals.beforeTax)}"`));
 
